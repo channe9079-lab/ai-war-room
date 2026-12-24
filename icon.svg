@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="AI 워룸">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#182130"/>
+      <stop offset="1" stop-color="#0b0e13"/>
+    </linearGradient>
+    <linearGradient id="bubble" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f2b3d"/>
+      <stop offset="1" stop-color="#141c28"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+  <rect x="34" y="34" width="444" height="444" rx="96" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="6"/>
+  <path d="M120 140h272a52 52 0 0 1 52 52v116a52 52 0 0 1-52 52H244l-86 66v-66h-38a52 52 0 0 1-52-52V192a52 52 0 0 1 52-52z" fill="url(#bubble)" stroke="rgba(255,255,255,0.14)" stroke-width="6" stroke-linejoin="round"/>
+  <circle cx="160" cy="250" r="25" fill="#e9b45f"/>
+  <circle cx="224" cy="250" r="25" fill="#7aa2f7"/>
+  <circle cx="288" cy="250" r="25" fill="#e7859f"/>
+  <circle cx="352" cy="250" r="25" fill="#7cc98f"/>
+  <rect x="150" y="318" width="212" height="16" rx="8" fill="rgba(255,255,255,0.14)"/>
+</svg>

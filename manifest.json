@@ -1,0 +1,30 @@
+{
+  "name": "AI 워룸 — 4인방 AI 회의실",
+  "short_name": "AI 워룸",
+  "description": "자비스·Gemini·프라이데이·피클 4인방이 서로 이름을 부르며 토론하고, 자비스가 결정·리스크·체크리스트로 결론을 정리하는 100% 무료 한국어 AI 단톡방.",
+  "lang": "ko",
+  "dir": "ltr",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#0b0e13",
+  "theme_color": "#0b0e13",
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}
