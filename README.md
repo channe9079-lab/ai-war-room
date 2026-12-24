@@ -2,7 +2,7 @@
 
 자비스 · Gemini · 프라이데이 · 피클 네 명이 서로 이름을 부르며 토론하고, 마지막에 자비스가 **결정 · 리스크 · 실행 체크리스트**로 결론을 정리하는 100% 무료 한국어 AI 단톡방 웹앱입니다.
 
-- **라이브**: <https://channe9079-lab.github.io/ai-war-room/>
+- **라이브**: <https://chanai.kro.kr/> (기본 주소: <https://channe9079-lab.github.io/ai-war-room/>)
 - 서버·구독·빌드 도구가 필요 없습니다. 정적 파일만으로 GitHub Pages에서 바로 동작합니다.
 
 ## 4인방 구성
