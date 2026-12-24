@@ -509,9 +509,9 @@
     <div class="sheet-sec-title">회의록 내보내기</div>
     <button type="button" class="btn-block" id="copyBoardBtn">📋 협업 보드 행 복사 (TSV)</button>
     <button type="button" class="btn-block" id="copyMdBtn">📄 마크다운 회의록 복사</button>
-    <button type="button" class="btn-block" id="backupBtn">⬇ JSON 백업 (API 키 제외)</button>
+    <button type="button" class="btn-block" id="backupBtn">⬇ JSON 백업</button>
     <button type="button" class="btn-block" id="restoreBtn">⬆ JSON 복원</button>
-    <p class="sheet-note">모든 내용은 이 브라우저에만 저장됩니다. API 키를 입력해도 기기 밖으로 나가지 않습니다.</p>
+    <p class="sheet-note">대화 기록은 이 브라우저에 저장됩니다. 메시지는 답을 받기 위해 백엔드 서버로 전송됩니다.</p>
   </div>
 </aside>
 
@@ -524,25 +524,9 @@
   </div>
   <div class="sheet-body">
     <section class="set-sec">
-      <h4>실행 모드</h4>
-      <div class="seg wide" id="modeSeg" role="group" aria-label="실행 모드">
-        <button type="button" data-mode="demo">무료 데모 모드</button>
-        <button type="button" data-mode="gemini">Gemini API</button>
-      </div>
-      <p class="set-desc" id="modeDesc"></p>
-      <div class="gemini-panel" id="geminiPanel" hidden>
-        <label class="field"><span>Gemini API 키 — 내 키, 무료 티어</span>
-          <div class="key-row">
-            <input type="password" id="apiKeyInput" autocomplete="off" spellcheck="false" placeholder="AIza…">
-            <button type="button" class="btn small" id="apiKeyToggle">보기</button>
-            <button type="button" class="btn small" id="apiKeyClear">지우기</button>
-          </div>
-        </label>
-        <label class="field"><span>모델</span>
-          <input type="text" id="modelInput" spellcheck="false" placeholder="gemini-2.5-flash">
-        </label>
-        <p class="set-note">키는 이 브라우저의 localStorage에만 저장되며 회의록·백업 파일에 포함되지 않습니다. 회의 중에는 브라우저에서 Google Gemini API로만 직접 전송됩니다. <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio에서 무료 키 발급</a></p>
-      </div>
+      <h4>연결 상태</h4>
+      <p class="set-desc" id="modeDesc">백엔드에서 연결 상태를 확인하는 중입니다.</p>
+      <p class="set-note">답은 백엔드 서버를 거쳐 옵니다. API 키는 서버에만 있고, 이 화면이나 브라우저에 입력·저장하지 않습니다. 연결 전인 AI는 답하지 않습니다.</p>
     </section>
 
     <section class="set-sec">
@@ -571,6 +555,6 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <input type="file" id="importFile" accept="application/json,.json" hidden>
 
-<script src="app.js?v=2.2" defer></script>
+<script src="app.js?v=3.0" defer></script>
 </body>
 </html>
