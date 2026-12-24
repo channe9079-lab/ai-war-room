@@ -585,10 +585,11 @@ var CHAR_SVGS = {
   gemini: '<svg viewBox="0 0 100 100" aria-hidden="true">' +
     '<defs><linearGradient id="gGem" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7FB2FF"/><stop offset="1" stop-color="#A96BFF"/></linearGradient></defs>' +
     '<ellipse cx="50" cy="93" rx="20" ry="4.5" fill="rgba(0,0,0,.16)"/>' +
-    '<path d="M50 8 C53 33 66 46 92 50 C66 54 53 67 50 92 C47 67 34 54 8 50 C34 46 47 33 50 8 Z" fill="url(#gGem)"/>' +
-    '<circle cx="41" cy="47" r="5" fill="#fff"/><circle cx="59" cy="47" r="5" fill="#fff"/>' +
-    '<circle cx="42" cy="48" r="2.4" fill="#3B2C7A"/><circle cx="60" cy="48" r="2.4" fill="#3B2C7A"/>' +
-    '<path d="M43 60 Q50 66 57 60" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/>' +
+    '<ellipse cx="39" cy="88" rx="8" ry="4.6" fill="#6B5BD6"/><ellipse cx="61" cy="88" rx="8" ry="4.6" fill="#6B5BD6"/>' +
+    '<path d="M50 8 C53 32 66 44 92 48 C66 52 53 64 50 82 C47 64 34 52 8 48 C34 44 47 32 50 8 Z" fill="url(#gGem)"/>' +
+    '<circle cx="41" cy="43" r="5" fill="#fff"/><circle cx="59" cy="43" r="5" fill="#fff"/>' +
+    '<circle cx="42" cy="44" r="2.4" fill="#3B2C7A"/><circle cx="60" cy="44" r="2.4" fill="#3B2C7A"/>' +
+    '<path d="M43 56 Q50 62 57 56" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/>' +
     '<path d="M82 18 l2.6 6 6 2.6 -6 2.6 -2.6 6 -2.6 -6 -6 -2.6 6 -2.6z" fill="#FFE066"/>' +
     '<path d="M16 30 l1.8 4.2 4.2 1.8 -4.2 1.8 -1.8 4.2 -1.8 -4.2 -4.2 -1.8 4.2 -1.8z" fill="#FFF2A8"/>' +
     '</svg>',
@@ -803,6 +804,13 @@ function buildChatPrompt(o) {
   if (ctxLines.length) {
     lines.push('최근 대화:');
     lines = lines.concat(ctxLines);
+  }
+  if (o.thread && o.thread.length) {
+    lines.push('이번 질문에 대해 앞선 팀원들이 이미 답했습니다:');
+    for (var j = 0; j < o.thread.length; j++) {
+      lines.push(o.thread[j].name + ': ' + o.thread[j].text);
+    }
+    lines.push('앞선 팀원의 답을 읽고, 겹치지 않게 네 역할 관점만 짧게 보태서 답해라.');
   }
   lines.push('이제 "' + o.member.name + '"(' + o.member.tag + ')으로서 단톡방에서 2~3문장으로 짧게 답해라.');
   return lines.join('\n');
@@ -1113,7 +1121,7 @@ function renderPlayground() {
       '<span class="char-bubble" aria-hidden="true"></span>' +
       '<span class="char-name">' + esc(m.name) + '</span>' +
       '<span class="char-mascot">' + (CHAR_SVGS[m.id] || '') + '</span>' +
-      '<span class="char-zzz" aria-hidden="true"><i>Z</i><i>z</i></span>' +
+      '<span class="char-zzz" aria-hidden="true"><i>Z</i><i>z</i><i>z</i></span>' +
       '</button>';
   }).join('');
   playgroundEl.innerHTML =
@@ -1461,7 +1469,12 @@ function sendChatMessage(text) {
   } else {
     targets = pm.matched.filter(function (id) { return activeIds.indexOf(id) !== -1; });
     if (!targets.length && pm.matched.length) {
-      toast('부른 친구가 지금 꺼져 있어요. 설정에서 켤 수 있어요.');
+      var offNames = pm.matched.map(function (id) { var mm = memberById(id); return mm ? mm.name : id; }).join(', ');
+      addMessage(room, { type: 'system', text: offNames + ' — 지금은 연결 전 상태예요. 설정(⚙)에서 켜면 답할 수 있어요.' });
+      saveState();
+      renderStream();
+      scrollToBottom();
+      toast('부른 친구가 연결 전 상태예요. 설정에서 켤 수 있어요.');
       return;
     }
     if (!targets.length) {
@@ -1470,6 +1483,7 @@ function sendChatMessage(text) {
     }
   }
   targets.sort(function (a, b) { return ORDER1.indexOf(a) - ORDER1.indexOf(b); });
+  targets = targets.slice(0, 4); /* @모두 포함 최대 4번까지 이어 말하기 제한 */
   runChatReplies(text, targets);
 }
 
@@ -1491,10 +1505,11 @@ async function runChatReplies(rawText, targets) {
   var apiActive = useApi;
   var pace = pacing();
   var clean = stripMentions(rawText);
+  var thread = []; /* 이번 메시지에 대한 앞선 멤버들의 답 — 뒤 멤버가 읽고 이어 말한다 */
   renderComposerArea();
 
   try {
-    for (var i = 0; i < targets.length; i++) {
+    for (var i = 0; i < targets.length && i < 4; i++) {
       checkRun(runId);
       var member = null;
       for (var mi = 0; mi < members.length; mi++) { if (members[mi].id === targets[i]) member = members[mi]; }
@@ -1504,7 +1519,7 @@ async function runChatReplies(rawText, targets) {
       showTyping(member.id);
       if (apiActive) {
         try {
-          text = await geminiChat({ apiKey: apiKey, model: model, member: member, members: members, room: room, rawText: rawText, cleanText: clean });
+          text = await geminiChat({ apiKey: apiKey, model: model, member: member, members: members, room: room, rawText: rawText, cleanText: clean, thread: thread });
           source = 'api';
         } catch (err) {
           apiActive = false;
@@ -1515,7 +1530,11 @@ async function runChatReplies(rawText, targets) {
       if (source === 'demo') {
         await nap(pace.typing, runId);
         text = buildDemoChatReply(member, clean);
+        if (thread.length && targets.length > 1) {
+          text = '「' + thread[thread.length - 1].name + '」 답에 이어서 — ' + text;
+        }
       }
+      thread.push({ name: member.name, text: text });
       checkRun(runId);
       removeTyping();
       addMessage(room, {
