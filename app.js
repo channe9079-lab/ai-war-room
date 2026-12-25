@@ -166,6 +166,31 @@ function askBackend(message, targets, history) {
     });
   });
 }
+/* 폴링 멤버(피클·프라이데이) 답 도착 확인: 대기 중인 말풍선을 실제 답으로 교체 */
+function pollPendingAnswers() {
+  var pending = [];
+  (state.rooms || []).forEach(function (room) {
+    (room.messages || []).forEach(function (m) { if (m.pendingQuestionId) pending.push(m); });
+  });
+  if (!pending.length) return;
+  var ids = pending.map(function (m) { return m.pendingQuestionId; }).join(',');
+  fetch(API_BASE + '/api/answers?ids=' + encodeURIComponent(ids)).then(function (res) {
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return res.json();
+  }).then(function (data) {
+    var changed = false;
+    (data.answers || []).forEach(function (a) {
+      if (a.status !== 'answered' || !a.reply) return;
+      pending.forEach(function (m) {
+        if (m.pendingQuestionId === a.id) {
+          m.text = a.reply; m.source = 'api'; delete m.pendingQuestionId; changed = true;
+        }
+      });
+    });
+    if (changed) { saveState(); renderStream(); renderRooms(); renderHeader(); }
+  }).catch(function () { /* 다음 주기에 다시 확인 */ });
+}
+setInterval(pollPendingAnswers, 15000);
 function roomHistory(room) {
   return (room.messages || []).filter(function (m) {
     return (m.type === 'user' || m.type === 'speech') && m.text;
@@ -845,11 +870,13 @@ async function runChatReplies(rawText, targets) {
       var r = replies[i];
       var member = memberById(r.id) || { id: r.id, name: r.name, tag: '', color: '#6B7A89' };
       var connected = r.status === '연결됨' && r.text;
+      var waiting = r.status === '대기 중' && r.questionId;
       addMessage(room, {
         type: 'speech', memberId: member.id, name: r.name || member.name,
         tag: member.tag, color: member.color,
-        text: connected ? r.text : '연결 전이에요.',
-        source: connected ? 'api' : 'offline', chat: true
+        text: connected ? r.text : waiting ? '답을 기다리고 있어요… 몇 분 걸릴 수 있어요.' : '연결 전이에요.',
+        source: connected || waiting ? 'api' : 'offline', chat: true,
+        pendingQuestionId: waiting ? r.questionId : undefined
       });
       saveState();
       renderStream();
@@ -1034,12 +1061,14 @@ async function runMeeting(topic) {
         var rep = replies[i];
         var member = memberById(rep.id) || { id: rep.id, name: rep.name, tag: '', color: '#6B7A89' };
         var connected = rep.status === '연결됨' && rep.text;
-        if (connected) anyConnected = true;
+        var waiting = rep.status === '대기 중' && rep.questionId;
+        if (connected || waiting) anyConnected = true;
         addMessage(room, {
           type: 'speech', memberId: member.id, name: rep.name || member.name,
           tag: member.tag, color: member.color,
-          text: connected ? rep.text : '연결 전이에요.',
-          round: r, source: connected ? 'api' : 'offline'
+          text: connected ? rep.text : waiting ? '답을 기다리고 있어요… 몇 분 걸릴 수 있어요.' : '연결 전이에요.',
+          round: r, source: connected || waiting ? 'api' : 'offline',
+          pendingQuestionId: waiting ? rep.questionId : undefined
         });
         saveState(); renderStream(); renderHeader(); scrollToBottom();
         await nap(pacing().gap, runId);
