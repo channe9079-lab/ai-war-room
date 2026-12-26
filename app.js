@@ -16,7 +16,7 @@
  * ============================================================ */
 
 var LS_KEY = 'ai-war-room:v1';
-var APP_VERSION = '5.0.0';
+var APP_VERSION = '5.1.0';
 var API_BASE = 'https://ai-war-room-api.vercel.app';
 
 var ORDER1 = ['jarvis', 'gemini', 'friday', 'pickle'];
@@ -1177,7 +1177,9 @@ function renderComposerArea() {
     composerInput.placeholder = currentRoom().shared
       ? '메시지를 입력하세요 (@로 부르기)'
       : '‘' + clip(roomTitleShort, 14) + '’ 주제로 메시지 입력';
-    composerHintEl.textContent = '@자비스 · @Gemini · @프라이데이 · @피클 또는 @모두 를 붙여 보내 보세요 · Enter 전송';
+    composerHintEl.textContent = currentRoom().shared
+      ? '@자비스 · @Gemini · @프라이데이 · @피클 또는 @모두 를 붙여 보내 보세요 · Enter 전송'
+      : '멘션 없이 보내면 모두에게 물어봐요 · @피클처럼 한 명만 부르기 · Enter 전송';
     sendBtnEl.classList.remove('off');
   }
 }

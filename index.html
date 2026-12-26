@@ -465,7 +465,7 @@
     .mention-chip{ flex:none; height:31px; padding:0 9px 0 5px; font-size:12px; }
     .chip-avatar{ width:19px; height:19px; font-size:9px; }
     .meeting-toggle{ flex:none; height:31px; padding:0 10px; font-size:12px; }
-    .room-bar{ padding:6px 12px; gap:5px; scroll-padding:0 12px; }
+    .room-bar{ padding:6px 20px 6px 12px; gap:5px; scroll-padding:0 12px; -webkit-mask-image:linear-gradient(to right,#000 calc(100% - 16px),rgba(0,0,0,.35)); mask-image:linear-gradient(to right,#000 calc(100% - 16px),rgba(0,0,0,.35)); }
     .room-chip{ height:32px; padding:0 11px; font-size:12.5px; max-width:150px; }
     .composer-row{ gap:7px; }
     .input-box{ padding:5px 12px; border-radius:17px; }
@@ -604,6 +604,6 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <input type="file" id="importFile" accept="application/json,.json" hidden>
 
-<script src="app.js?v=5.0" defer></script>
+<script src="app.js?v=5.1" defer></script>
 </body>
 </html>
