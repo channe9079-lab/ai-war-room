@@ -1,7 +1,7 @@
 'use strict';
 
 /* ============================================================
- * AI 팀 단톡방 — 카카오톡 UX · 결과물 방 · AI 회의실 버전 (v6 · 이름 호출 대상 자동 인식 v6.7 · 1:1 방 기록 연동·첨부 걸어 보내기 v6.8 · 기본 호출 팀장 자비스 단독 v6.9)
+ * AI 팀 단톡방 — 카카오톡 UX · 결과물 방 · AI 회의실 버전 (v6 · 이름 호출 대상 자동 인식 v6.7 · 1:1 방 기록 연동·첨부 걸어 보내기 v6.8 · 기본 호출 팀장 자비스 단독 v6.9 · AI 주제 방 행 라우팅·파일 카드 v7.0)
  *  - 방 3종: 📋 결과물(id results, 기본 시작 방) / 💬 AI 회의실(id shared) / ＋ 새 단톡방(주제 방)
  *    · 결과물 : 병찬 님이 결과물 방에서 보낸 지시(+그 직접 답) · 서버 공용 기록에서 결과 태그/완료 보고를
  *      만족하는 최종 결과만 · 회의실에서 '결과물로 보내기'로 이 브라우저에 찍어 둔 핀(pin)
@@ -16,7 +16,7 @@
  * ============================================================ */
 
 var LS_KEY = 'ai-war-room:v1';
-var APP_VERSION = '6.9.0';
+var APP_VERSION = '7.0.0';
 var API_BASE = 'https://ai-war-room-api.vercel.app';
 
 var ORDER1 = ['jarvis', 'gemini', 'friday', 'pickle'];
@@ -262,7 +262,7 @@ function findTopicRoomIdByTitle(title) {
   if (!t) return '';
   for (var i = 0; i < state.rooms.length; i++) {
     var r = state.rooms[i];
-    if (r.shared) continue;
+    if (r.shared || r.results) continue;
     if (normAuthorName(r.title || r.topic || '') === t) return r.id;
   }
   /* "피클·자비스" 처럼 가운뎃점 주변 공백·별칭 철자가 달라도 AI 1:1 방 이름이면 그 방으로 */
@@ -347,6 +347,47 @@ function routeTopicRow(row, roomId) {
   if (row.seq <= (target.clearedBeforeSeq || 0)) return false;
   return mergeServerMessages([row], target);
 }
+/* ---------- v7.0: 주제 방 목록 기기 간 동기화 (서버 [단톡방 주제: …] 행 → 주제 방 자동 생성) ----------
+   주제 방은 이 브라우저(localStorage)에만 있으니 새 기기에서는 방 자체가 없었다.
+   서버 행의 [단톡방 주제: <제목>] 을 보고 이 브라우저에 같은 제목의 방이 없으면 자동으로 만든다.
+   - 제목 정규화: trim · 연속 공백 단일화 · 대소문자 무시(normAuthorName/topicTitleKey)
+   - 사용자가 이 기기에서 명시적으로 삭제(deletedTopicTitles)했거나 이름을 바꾼 옛 제목은 되살리지 않는다. */
+function normTopicTitle(s) {
+  return String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+}
+function topicTitleKey(s) {
+  return normTopicTitle(s).toLowerCase();
+}
+function isTopicTitleDeleted(title) {
+  var key = topicTitleKey(title);
+  if (!key) return true;
+  var del = (state && Array.isArray(state.deletedTopicTitles)) ? state.deletedTopicTitles : [];
+  for (var i = 0; i < del.length; i++) { if (topicTitleKey(del[i]) === key) return true; }
+  return false;
+}
+function rememberDeletedTopicTitle(title) {
+  var clean = normTopicTitle(title).slice(0, 40);
+  if (!clean) return;
+  if (!Array.isArray(state.deletedTopicTitles)) state.deletedTopicTitles = [];
+  if (!isTopicTitleDeleted(clean)) state.deletedTopicTitles.push(clean);
+}
+function forgetDeletedTopicTitle(title) {
+  var key = topicTitleKey(title);
+  if (!key || !state || !Array.isArray(state.deletedTopicTitles)) return;
+  state.deletedTopicTitles = state.deletedTopicTitles.filter(function (t) { return topicTitleKey(t) !== key; });
+}
+/* 같은 제목의 주제 방(또는 1:1 방)을 찾고, 없으면 서버 기준으로 자동 생성한다.
+   { id, created } 를 돌려준다. 삭제한 제목이면 id '' → 호출자가 숨김(__topic__) 처리한다. */
+function ensureTopicRoomForTitle(title) {
+  var clean = normTopicTitle(title).slice(0, 40);
+  if (!clean) return { id: '', created: false };
+  var existing = findTopicRoomIdByTitle(clean);
+  if (existing) return { id: existing, created: false };
+  if (isTopicTitleDeleted(clean)) return { id: '', created: false };
+  var room = { id: uid(), title: clean, topic: clean, shared: false, createdAt: Date.now(), updatedAt: Date.now(), messages: [] };
+  state.rooms.splice(2, 0, room); /* [결과물, AI 회의실] 뒤 · 기존 주제 방보다 위(새로 발견된 주제 방이 위로) */
+  return { id: room.id, created: true };
+}
 /* 이 서버 행이 어느 1:1 방의 기록인지: row.room 필드 · [1:1 방: …] · [단톡방 주제: …](1:1 방 이름) */
 function pairRoomIdOfRow(row) {
   if (!row) return '';
@@ -385,6 +426,18 @@ function serverRowToMessage(row) {
     time: time
   };
 }
+/* v7.0: 라우팅이 바뀐 서버 행(seq)이 다른 방에 이미 들어가 있으면 그 방에서 걷어 낸다.
+   (예전 버전에서 AI 회의실에 섞여 들어간 [단톡방 주제: …] AI 행이 다시 받아질 때 등) */
+function omitServerSeqFromRoom(room, seq) {
+  if (!room || !Array.isArray(room.messages) || typeof seq !== 'number') return false;
+  var removed = false;
+  for (var i = room.messages.length - 1; i >= 0; i--) {
+    var m = room.messages[i];
+    if (m && m.seq === seq) { room.messages.splice(i, 1); removed = true; }
+  }
+  if (removed) room.updatedAt = Date.now();
+  return removed;
+}
 /* 서버 행들을 지정한 방에 seq 기준으로 병합한다. pending 행은 같은 seq를 교체하고,
    낙관적 말풍선은 client_id가 같은 서버 행으로 교체해 중복을 막는다.
    - room.shared : 공용 방. 주제별 방에 매핑된 seq(topicRowSeqs)와 주제 접두어가 붙은 행(과 그 답)은 섞이지 않게 건넌다.
@@ -402,7 +455,7 @@ function mergeServerMessages(rows, room) {
     if (row.seq > lastSeq) lastSeq = row.seq;
     var key = String(row.seq);
     var author = rowAuthor(row);
-    var isTopicUserRow = false;
+    var isTopicRow = false;
     var topicRoomId = '';
     /* v6.8: 서버의 1:1 방 행은 그 1:1 방으로 바로 보낸다. AI 회의실·결과물·다른 방에는 넣지 않는다. */
     var pairRouteId = pairRoomIdOfRow(row);
@@ -411,31 +464,41 @@ function mergeServerMessages(rows, room) {
       if (room.id !== pairRouteId) {
         var routeRoom = pairRoomById(pairRouteId);
         if (routeRoom && mergeServerMessages([row], routeRoom)) changed = true;
+        if (omitServerSeqFromRoom(room, row.seq)) changed = true;
         return;
       }
     }
-    if (author.kind === 'user') {
-      var pt = topicPrefixTitle(row.text);
-      if (pt) {
-        isTopicUserRow = true;
-        topicRoomId = findTopicRoomIdByTitle(pt) || TOPIC_HIDDEN_ROOM;
-        topicAnchor = { seq: row.seq, roomId: topicRoomId };
-      } else {
-        topicAnchor = null; /* 공용 대화의 사용자 발화 이후 */
-      }
+    /* v7.0: sender가 'user'여도 name이 AI 별칭(자비스·jarvis·프라이데이·friday·피클·pickle·Gemini·제미나이)이면
+       rowAuthor가 이미 AI(멤버) 행으로 판별한다. 사람이 쓴 주제 방 행과 똑같이
+       본문 앞 [단톡방 주제: …]을 보고 그 주제 방(또는 1:1 방)으로 라우팅한다.
+       (예: sender=user·name=자비스인 PPT 행 seq=316 → 마오 주제 방에 자비스 흰색 말풍선으로) */
+    var pt = topicPrefixTitle(row.text);
+    if (pt) {
+      isTopicRow = true;
+      /* v7.0: 사람 메시지든 AI(sender=user·name=별칭) 메시지든 [단톡방 주제: <제목>] 행이면
+         이 브라우저에 같은 제목의 주제 방이 없을 때 서버 기록으로 자동 생성한다(기기 간 방 목록 동기화). */
+      var ensuredTopic = ensureTopicRoomForTitle(pt);
+      if (ensuredTopic.created) changed = true;
+      topicRoomId = ensuredTopic.id || TOPIC_HIDDEN_ROOM;
+      topicAnchor = { seq: row.seq, roomId: topicRoomId };
+    } else if (author.kind === 'user') {
+      topicAnchor = null; /* 공용 대화의 사용자 발화 이후 */
     } else if (author.viaUserName) {
       topicAnchor = null; /* 공간 등에서 이름으로 올린 멤버 발화(공용 대화) 이후 */
     }
     var mapped = state.topicRowSeqs[key];
     if (room.shared) {
-      if (mapped) return; /* 주제별 방에서 생긴 서버 행은 공용 방에 섞지 않는다 */
-      if (isTopicUserRow) {
+      if (isTopicRow) {
+        /* v7.0: 주제 행은 예전 매핑(__topic__ 포함)과 상관없이 지금의 방 목록 기준으로 다시 라우팅한다.
+           (방이 자동 생성됐거나 새로 생겼으면 그 방으로, 삭제한 주제면 숨김으로) */
         state.topicRowSeqs[key] = topicRoomId;
         changed = true; /* 이 브라우저에 그 주제 방이 있으면 그 방 소유로, 없으면 숨김 처리 */
         /* v6.9: 이 브라우저에 그 주제 방이 있으면 서버 행을 그 방에도 병합한다(안읽음 배지·동기화). */
         if (routeTopicRow(row, topicRoomId)) changed = true;
+        if (omitServerSeqFromRoom(room, row.seq)) changed = true;
         return;
       }
+      if (mapped) { if (omitServerSeqFromRoom(room, row.seq)) changed = true; return; } /* 주제별 방에서 생긴 서버 행은 공용 방에 섞지 않는다 */
       /* 주제 방 질문 뒤에 이어지는 멤버 답(같은 묶음)도 공용 방에 넣지 않는다. */
       if (topicAnchor && author.kind === 'member' && !author.viaUserName && row.seq > topicAnchor.seq) {
         var anchorRoomId = topicAnchor.roomId || TOPIC_HIDDEN_ROOM;
@@ -448,19 +511,22 @@ function mergeServerMessages(rows, room) {
         }
         /* v6.9: 주제 방 대화의 답이면 이 브라우저의 그 주제 방에도 넣는다. */
         if (!anchorPairRoom && routeTopicRow(row, anchorRoomId)) changed = true;
+        if (omitServerSeqFromRoom(room, row.seq)) changed = true;
         return;
       }
       if (row.seq <= (state.clearedBeforeSeq || 0)) return; /* 내 화면에서 숨긴 구간 */
     } else {
       if (mapped && mapped !== room.id && mapped !== TOPIC_HIDDEN_ROOM) return;
       if (mapped !== room.id) { state.topicRowSeqs[key] = room.id; changed = true; }
-      if (isTopicUserRow) topicAnchor = { seq: row.seq, roomId: room.id };
+      if (isTopicRow) topicAnchor = { seq: row.seq, roomId: room.id };
     }
     var msg = serverRowToMessage(row);
-    /* 서버 기록에는 주제 맥락 · 1:1 방 앞문장이 붙어 있으니 말풍선에는 알맹이만 보여준다. */
+    /* 서버 기록에는 주제 맥락 · 1:1 방 앞문장이 붙어 있으니 말풍선에는 알맹이만 보여준다.
+       v7.0: AI 행에도 [단톡방 주제: …] 접두어가 붙을 수 있으니 함께 걷어 낸다(예: 자비스 PPT 행 seq=316). */
     var hadOneOnePrefix = !!oneOnOnePrefixOf(row.text);
+    var hadTopicPrefix = !!topicPrefixTitle(row.text);
     if (msg.type === 'user') msg.text = stripRoutingPrefixes(msg.text);
-    else if (hadOneOnePrefix) msg.text = stripSenderPrefix(stripRoutingPrefixes(msg.text), msg.name);
+    else if (hadOneOnePrefix || hadTopicPrefix) msg.text = stripSenderPrefix(stripRoutingPrefixes(msg.text), msg.name);
     var idx = -1;
     for (var i = 0; i < room.messages.length; i++) {
       var m = room.messages[i];
@@ -780,11 +846,19 @@ function loadState() {
       if (isFinite(seq) && seq > 0 && typeof s.topicRowSeqs[k] === 'string') topicRowSeqs[String(Math.floor(seq))] = s.topicRowSeqs[k];
     });
   }
+  /* v7.0: 이 기기에서 명시적으로 삭제·이름 변경한 주제 방 제목(서버 행으로 되살아나지 않게) */
+  var deletedTopicTitles = [];
+  if (Array.isArray(s.deletedTopicTitles)) {
+    s.deletedTopicTitles.forEach(function (t) {
+      if (typeof t === 'string' && t.replace(/\s+/g, ' ').trim()) deletedTopicTitles.push(t.replace(/\s+/g, ' ').trim().slice(0, 40));
+    });
+  }
 
   return {
     version: 6, rooms: rooms, currentRoomId: cur, members: members, settings: settings,
     clearedBeforeSeq: (typeof s.clearedBeforeSeq === 'number' && s.clearedBeforeSeq > 0) ? Math.floor(s.clearedBeforeSeq) : 0,
     profileName: profileName, lastActivity: lastActivity, topicRowSeqs: topicRowSeqs,
+    deletedTopicTitles: deletedTopicTitles,
     results: resultsData, lastReadAt: lastReadAt, memos: memos
   };
 }
@@ -815,6 +889,7 @@ function saveState() {
       profileName: state.profileName || '',
       lastActivity: state.lastActivity || {},
       topicRowSeqs: state.topicRowSeqs || {},
+      deletedTopicTitles: state.deletedTopicTitles || [],
       results: state.results || { pins: [], sent: [], hidden: {} },
       lastReadAt: state.lastReadAt || {},
       memos: state.memos || []
@@ -860,6 +935,7 @@ function currentRoom() {
 
 function makeTopicRoom(title) {
   title = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 40) || '새 채팅방';
+  forgetDeletedTopicTitle(title); /* v7.0: 삭제했던 제목으로 다시 만들면 서버 행을 다시 받는다 */
   var room = { id: uid(), title: title, topic: title, shared: false, createdAt: Date.now(), updatedAt: Date.now(), messages: [] };
   state.rooms.splice(2, 0, room); /* [결과물, AI 회의실] 뒤에 주제 방 */
   return room;
@@ -2649,6 +2725,9 @@ function submitRoomModal() {
   if (roomModalMode === 'rename') {
     var r = findRoom(roomModalTargetId);
     if (r && !r.shared) {
+      /* v7.0: 옛 제목으로 서버 행([단톡방 주제: 옛 제목])이 새 방을 다시 만들지 않게 기록 */
+      if (r.title && normTopicTitle(r.title) !== val) rememberDeletedTopicTitle(r.title);
+      forgetDeletedTopicTitle(val);
       r.title = val; r.topic = val; r.updatedAt = Date.now();
       saveState();
       renderAll(); refreshPresenceUI(true);
@@ -2710,6 +2789,8 @@ function deleteRoom(id) {
     if (!ok) return;
     var idx = state.rooms.indexOf(r);
     if (idx !== -1) state.rooms.splice(idx, 1);
+    /* v7.0: 삭제한 주제 제목을 기록해 서버 [단톡방 주제: …] 행으로 방이 다시 생기지 않게 한다. */
+    if (!r.shared && !r.results && !r.pairRoom && r.title) rememberDeletedTopicTitle(r.title);
     if (state.currentRoomId === r.id) state.currentRoomId = RESULTS_ROOM_ID;
     saveState();
     renderAll(); refreshPresenceUI(true);
@@ -3555,10 +3636,14 @@ async function uploadSingleFile(file, room, opts) {
   try {
     var b64 = await readFileBase64(file);
     var mime = file.type || mimeFromName(file.name);
+    /* v7.0: 주제 방·1:1 방에서 올리면 어느 방의 첨부인지 `room` 필드로도 함께 보낸다.
+       (백엔드가 아직 무시해도 안전 · 본문 [단톡방 주제: …] 표시와 같은 이름) */
+    var uploadPayload = { name: myName(), fileName: file.name, mime: mime, dataBase64: b64, clientId: clientId };
+    if (room && room.title && !room.shared && !room.results) uploadPayload.room = String(room.title).slice(0, 60);
     var res = await fetch(API_BASE + '/api/upload', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: myName(), fileName: file.name, mime: mime, dataBase64: b64, clientId: clientId })
+      body: JSON.stringify(uploadPayload)
     });
     var data = await res.json().catch(function () { return {}; });
     if (!res.ok) throw new Error((data && (data.error || data.message)) || ('HTTP ' + res.status));
