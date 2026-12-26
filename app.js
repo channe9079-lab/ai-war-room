@@ -16,7 +16,7 @@
  * ============================================================ */
 
 var LS_KEY = 'ai-war-room:v1';
-var APP_VERSION = '6.5.0';
+var APP_VERSION = '6.6.0';
 var API_BASE = 'https://ai-war-room-api.vercel.app';
 
 var ORDER1 = ['jarvis', 'gemini', 'friday', 'pickle'];
@@ -1172,25 +1172,21 @@ function renderAll() {
 function renderHeader() {
   var room = currentRoom();
   var isResults = !!room.results;
-  memberCountEl.textContent = isResults ? '' : String((room.pairRoom && room.pair ? room.pair.length : state.members.length) + 1);
+  var isPair = !!(room.pairRoom && room.pair && room.pair.length);
+  var visMembers = isPair ? state.members.filter(function (m) { return room.pair.indexOf(m.id) !== -1; }) : state.members;
+  memberCountEl.textContent = isResults ? '' : String(isPair ? room.pair.length : (state.members.length + 1));
   if (roomHeadingTextEl) roomHeadingTextEl.textContent = (room && room.title) ? room.title : '새 채팅방';
-  statusLineEl.innerHTML = state.members.map(function (m) {
+  statusLineEl.innerHTML = visMembers.map(function (m) {
     var pm = presenceMeta(m.id);
     return '<span class="st st-' + pm.cls + '" data-presence="' + presenceOf(m.id) + '">' + esc(m.name) + ' · ' + pm.label + '</span>';
   }).join('');
   if (avatarStackEl) {
-    avatarStackEl.innerHTML = state.members.map(function (m) {
+    avatarStackEl.innerHTML = visMembers.map(function (m) {
       var pm = presenceMeta(m.id);
       return '<span class="stack-ava' + (pm.awake ? '' : ' off') + '" style="background:' + hexToRgba(m.color, 0.22) + ';color:' + m.color + ';" title="' + esc(m.name + ' · ' + pm.label) + '">' + esc(initial(m.name)) + '</span>';
     }).join('') + '<span class="stack-ava me" title="나">나</span>';
   }
   document.title = (room && room.title) ? room.title : '채팅';
-}
-
-function welcomeText(m) {
-  return (backendReachable && backendConfigured(m.id))
-    ? '필요할 때 @' + m.name + ' 로 불러 주세요. 지금은 쉬고 있어요.'
-    : '지금은 연결 전이에요. 연결되면 여기서 답할게요.';
 }
 
 function welcomeHtml() {
@@ -1204,18 +1200,12 @@ function welcomeHtml() {
       '<div class="date-pill">' + fmtDateKorean(room.createdAt) + '</div>';
   }
   var html = '<div class="date-pill">' + fmtDateKorean(room.createdAt) + '</div>';
-  state.members.forEach(function (m) {
-    if (!m.active) return;
-    if (room.pairRoom && room.pair && room.pair.indexOf(m.id) === -1) return;
-    html += renderGroup([{
-      id: uid(), type: 'speech', memberId: m.id, name: m.name, tag: m.tag, color: m.color, text: welcomeText(m),
-      source: (backendReachable && backendConfigured(m.id)) ? 'api' : 'offline', time: room.createdAt, welcome: true
-    }], room);
-  });
-  if (room.shared) {
+  if (room.pairRoom) {
+    html += '<div class="room-intro topic"><b>' + esc(room.title || '') + '</b> 1:1 방</div>';
+  } else if (room.shared) {
     html += '<div class="room-intro"><b>AI 회의실</b> · AI 4인방이 이야기하고 QA · 더블체크 · 진행 상황을 주고받는 방이에요. 최종 결과는 <b>결과물</b> 방에 모여요.</div>';
   } else {
-    html += '<div class="room-intro topic"><b>' + esc(room.title || '') + '</b> ' + (room.pairRoom ? '1:1 방' : '주제 방') + '</div>';
+    html += '<div class="room-intro topic"><b>' + esc(room.title || '') + '</b> 주제 방</div>';
   }
   return html;
 }
