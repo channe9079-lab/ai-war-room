@@ -1032,8 +1032,8 @@ function pacing() {
  * 8. DOM 요소 캐시
  * ============================================================ */
 
-var streamEl, streamInnerEl, composerInput, sendBtnEl, mentionBarEl, meetingBarEl, composerHintEl;
-var statusLineEl, avatarStackEl, memberCountEl, roomListEl, roomHeadingTextEl, roomHeadingIconEl, newMsgPillEl, backBtnEl, headerClearBtnEl;
+var streamEl, streamInnerEl, composerInput, sendBtnEl, mentionBarEl, meetingBarEl;
+var statusLineEl, avatarStackEl, memberCountEl, roomListEl, roomHeadingTextEl, newMsgPillEl, backBtnEl, headerClearBtnEl;
 var settingsDrawerEl, settingsScrimEl;
 var newRoomScrimEl, toastEl, modalScrimEl, day;
 var drawerSheetEl, drawerScrimEl, drawerBodyEl, drawerBtnEl, attachInputEl, attachBtnEl;
@@ -1045,12 +1045,10 @@ function cacheEls() {
   sendBtnEl = $('#sendBtn');
   mentionBarEl = $('#mentionBar');
   meetingBarEl = $('#meetingBar');
-  composerHintEl = $('#composerHint');
   statusLineEl = $('#statusLine');
   avatarStackEl = $('#avatarStack');
   memberCountEl = $('#memberCount');
   roomHeadingTextEl = $('#roomHeadingText');
-  roomHeadingIconEl = $('#roomHeadingIcon');
   newMsgPillEl = $('#newMsgPill');
   backBtnEl = $('#backBtn');
   headerClearBtnEl = $('#headerClearBtn');
@@ -1123,7 +1121,6 @@ function renderHeader() {
   var room = currentRoom();
   var isResults = !!room.results;
   memberCountEl.textContent = isResults ? '' : String(state.members.length + 1);
-  if (roomHeadingIconEl) roomHeadingIconEl.textContent = isResults ? '📋' : '💬';
   if (roomHeadingTextEl) roomHeadingTextEl.textContent = (room && room.title) ? room.title : '새 단톡방';
   statusLineEl.innerHTML = state.members.map(function (m) {
     var pm = presenceMeta(m.id);
@@ -1135,7 +1132,7 @@ function renderHeader() {
       return '<span class="stack-ava' + (pm.awake ? '' : ' off') + '" style="background:' + hexToRgba(m.color, 0.22) + ';color:' + m.color + ';" title="' + esc(m.name + ' · ' + pm.label) + '">' + esc(initial(m.name)) + '</span>';
     }).join('') + '<span class="stack-ava me" title="나">나</span>';
   }
-  document.title = ((room && room.title) || '새 단톡방') + ' · AI 팀 단톡방';
+  document.title = (room && room.title) ? room.title : '채팅';
 }
 
 function welcomeText(m) {
@@ -1148,10 +1145,9 @@ function welcomeHtml() {
   var room = currentRoom();
   if (room.results) {
     return '<div class="room-empty">' +
-      '<div class="empty-emoji">📋</div>' +
-      '<h2>결과물 방</h2>' +
-      '<p>AI 팀이 보내는 <b>최종 결과만</b> 여기 모여요.<br>진행 상황·잡다한 이야기는 <b>💬 AI 회의실</b>에 있어요.</p>' +
-      '<p class="empty-sub">AI 회의실에서 괜찮은 글에 <b>결과물로 보내기</b>를 누르면 여기에도 찍혀요.<br>여기에 지시를 남기면(<b>@자비스</b> 등) 그 답도 이 방에 와요.</p>' +
+      '<h2>결과물</h2>' +
+      '<p>AI 팀이 보내는 최종 결과만 여기 모여요.<br>진행 상황은 <b>AI 회의실</b>에 있어요.</p>' +
+      '<p class="empty-sub">AI 회의실에서 글에 <b>결과물로 보내기</b>를 누르면 여기에도 모입니다.</p>' +
       '</div>' +
       '<div class="date-pill">' + fmtDateKorean(room.createdAt) + '</div>';
   }
@@ -1164,9 +1160,9 @@ function welcomeHtml() {
     }], room);
   });
   if (room.shared) {
-    html += '<div class="room-intro"><b>💬 AI 회의실</b> · AI 4인방(자비스 · Gemini · 프라이데이 · 피클)이 모여 이야기하고 QA · 더블체크 · 진행 상황을 주고받는 방이에요. 최종 결과만 보려면 <b>📋 결과물</b> 방으로 가세요.</div>';
+    html += '<div class="room-intro"><b>AI 회의실</b> · AI 4인방이 이야기하고 QA · 더블체크 · 진행 상황을 주고받는 방이에요. 최종 결과는 <b>결과물</b> 방에 모여요.</div>';
   } else {
-    html += '<div class="room-intro topic"><b>주제 · ' + esc(room.title || '') + '</b><br>이 방에서는 이 주제 맥락으로 AI가 답해요. 그냥 쓰면 모두에게 물어봐요.</div>';
+    html += '<div class="room-intro topic"><b>' + esc(room.title || '') + '</b> 주제 방</div>';
   }
   return html;
 }
@@ -1184,7 +1180,7 @@ function msgActionsHtml(m, room) {
   if (!m || m.welcome) return '';
   var out = '<span class="msg-actions">';
   out += '<button type="button" data-act="copy" title="텍스트 복사">복사</button>';
-  if (room.shared) out += '<button type="button" class="pin" data-act="pin" title="결과물 방에 찍어 두기">📌 결과물로 보내기</button>';
+  if (room.shared) out += '<button type="button" class="pin" data-act="pin" title="결과물 방에 보내기">결과물로 보내기</button>';
   if (room.results && m.resultKind === 'pin') out += '<button type="button" class="unpin" data-act="unpin" title="결과물 방에서 빼기">결과물에서 빼기</button>';
   out += '</span>';
   return out;
@@ -1196,7 +1192,7 @@ function bubbleAttrs(m) {
 }
 function resultLinkHtml(m) {
   if (!m || (m.resultKind !== 'result' && m.resultKind !== 'reply') || typeof m.seq !== 'number') return '';
-  return '<button type="button" class="result-link" data-act="view" data-seq="' + m.seq + '">↗ AI 회의실 원문 보기</button>';
+  return '<button type="button" class="result-link" data-act="view" data-seq="' + m.seq + '">AI 회의실 원문 보기</button>';
 }
 function renderGroup(group, room) {
   var first = group[0];
@@ -1274,7 +1270,7 @@ function conclusionHtml(m) {
   }
   var meta = c.meta || {};
   var pinBtn = currentRoom().shared
-    ? '<button type="button" class="btn-white" data-action="pin-msg" data-mid="' + esc(m.id || '') + '">📌 결과물로 보내기</button>'
+    ? '<button type="button" class="btn-white" data-action="pin-msg" data-mid="' + esc(m.id || '') + '">결과물로 보내기</button>'
     : '';
   return '<article class="conclusion-card" id="conclusionCard" data-testid="conclusion-card" data-mid="' + esc(m.id || '') + '">' +
     '<div class="cc-head"><span class="cc-badge">최종 결론</span><span class="cc-author">' + esc(author) + (m.authorTag ? ' · ' + esc(m.authorTag) : '') + '</span>' +
@@ -1288,8 +1284,8 @@ function conclusionHtml(m) {
     '<section class="cc-sec"><h4>실행 체크리스트</h4><ul class="checklist">' + checkHtml + '</ul></section>' +
     notesHtml +
     '<div class="export-row">' +
-    '<button type="button" class="btn-yellow" id="cardCopyBoardBtn" data-action="copy-board">📋 협업 보드 행 복사</button>' +
-    '<button type="button" class="btn-white" id="cardCopyMdBtn" data-action="copy-md">📄 마크다운 회의록 복사</button>' +
+    '<button type="button" class="btn-yellow" id="cardCopyBoardBtn" data-action="copy-board">협업 보드 행 복사</button>' +
+    '<button type="button" class="btn-white" id="cardCopyMdBtn" data-action="copy-md">마크다운 회의록 복사</button>' +
     pinBtn +
     '<span class="cc-mode">' + esc(conclusionModeText(c)) + '</span>' +
     '</div>' +
@@ -1393,7 +1389,7 @@ function renderMentionBar() {
   }).join('');
   html += '<button type="button" class="mention-chip all" data-mention="all">' +
     '<span class="chip-avatar all">ALL</span><span class="chip-name">@모두</span><span class="chip-dot"></span></button>';
-  if (!currentRoom().results) html += '<button type="button" class="meeting-toggle" id="meetingToggle">🎙 회의 모드</button>';
+  if (!currentRoom().results) html += '<button type="button" class="meeting-toggle" id="meetingToggle">회의 모드</button>';
   mentionBarEl.innerHTML = html;
 }
 
@@ -1406,13 +1402,13 @@ function renderComposerArea() {
   if (inMeeting) {
     mentionBarEl.hidden = true;
     meetingBarEl.hidden = false;
-    meetingBarEl.innerHTML = '<span class="mb-tag">🎙 회의 진행 중</span>' +
+    meetingBarEl.innerHTML = '<span class="mb-tag">회의 진행 중</span>' +
       '<button type="button" class="mb-btn" id="pauseBtn">' + (rt.paused ? '▶ 계속' : '⏸ 일시정지') + '</button>' +
       '<button type="button" class="mb-btn danger" id="stopBtn">■ 중단</button>';
   } else if (ui.meetingMode) {
     mentionBarEl.hidden = true;
     meetingBarEl.hidden = false;
-    meetingBarEl.innerHTML = '<span class="mb-tag">🎙 회의 모드</span>' +
+    meetingBarEl.innerHTML = '<span class="mb-tag">회의 모드</span>' +
       '<span class="mb-label">라운드</span><div class="seg" id="roundsSeg" role="group" aria-label="라운드 수">' +
       [1, 2, 3].map(function (n) { return '<button type="button" data-rounds="' + n + '"' + (state.settings.rounds === n ? ' class="on"' : '') + '>' + n + '</button>'; }).join('') + '</div>' +
       '<span class="mb-label">속도</span><div class="seg" id="speedSeg" role="group" aria-label="진행 속도">' +
@@ -1425,28 +1421,16 @@ function renderComposerArea() {
     renderMentionBar();
   }
   if (inMeeting) {
-    composerInput.placeholder = '회의 중 추가 지시를 입력하세요 — 다음 발언부터 반영돼요';
-    composerHintEl.textContent = '보내면 다음 발언부터 4인방이 바로 반영합니다 · Enter 전송 · Shift+Enter 줄바꿈';
+    composerInput.placeholder = '메시지 입력';
     sendBtnEl.classList.remove('off');
   } else if (chatBusy) {
     composerInput.placeholder = '답변을 준비하고 있어요…';
-    composerHintEl.textContent = '잠시만 기다려 주세요';
     sendBtnEl.classList.add('off');
   } else if (ui.meetingMode) {
-    composerInput.placeholder = '회의 안건을 입력하세요 — Enter를 누르면 회의가 시작돼요';
-    composerHintEl.textContent = '↑ 또는 Enter 를 누르면 4인방이 라운드별로 토론하고 프라이데이 결론 카드를 정리합니다';
+    composerInput.placeholder = '회의 안건 입력';
     sendBtnEl.classList.remove('off');
   } else {
-    if (room.results) {
-      composerInput.placeholder = '결과물 방에 지시 보내기 (@로 부르기)';
-      composerHintEl.textContent = '보내면 공용 기록에 남고, 부른 멤버가 바로 답해요 · 결과는 [결과] 로 요청해 보세요 · Enter 전송';
-    } else if (room.shared) {
-      composerInput.placeholder = '메시지를 입력하세요 (@로 부르기)';
-      composerHintEl.textContent = '@자비스 · @Gemini · @프라이데이 · @피클 또는 @모두 를 붙여 보내 보세요 · Enter 전송';
-    } else {
-      composerInput.placeholder = '‘' + clip(roomTitleShort, 14) + '’ 주제로 메시지 입력';
-      composerHintEl.textContent = '멘션 없이 보내면 모두에게 물어봐요 · @피클처럼 한 명만 부르기 · Enter 전송';
-    }
+    composerInput.placeholder = '메시지 입력';
     sendBtnEl.classList.remove('off');
   }
 }
@@ -1478,9 +1462,9 @@ function fmtRoomListTime(ts) {
   return (d.getMonth() + 1) + '월 ' + d.getDate() + '일';
 }
 function roomAvatarHtml(r) {
-  if (r.results) return '<span class="room-ava results" aria-hidden="true">📋</span>';
-  if (r.shared) return '<span class="room-ava shared" aria-hidden="true">💬</span>';
-  return '<span class="room-ava topic" aria-hidden="true">' + (lastConclusion(r) ? '📋' : '💬') + '</span>';
+  if (r.results) return '<span class="room-ava results" aria-hidden="true">결</span>';
+  if (r.shared) return '<span class="room-ava shared" aria-hidden="true">회</span>';
+  return '<span class="room-ava topic" aria-hidden="true">' + esc(initial(r.title || '톡')) + '</span>';
 }
 
 function renderRooms() {
@@ -1513,15 +1497,15 @@ function renderRooms() {
     var room = currentRoom();
     if (room.results) {
       clearBtn.disabled = true;
-      clearBtn.textContent = '📋 결과물 방은 비울 필요가 없어요';
+      clearBtn.textContent = '결과물 방은 비울 필요가 없어요';
       clearBtn.title = '결과물 방은 서버 결과와 찍어 둔 핀을 그대로 보여줘요. 각 항목의 “결과물에서 빼기”로 정리할 수 있어요';
     } else if (room.shared) {
       clearBtn.disabled = !(room.messages.length > 0) && !rt.running;
-      clearBtn.textContent = '🧹 내 화면에서만 AI 회의실 숨기기';
+      clearBtn.textContent = '내 화면에서만 AI 회의실 숨기기';
       clearBtn.title = '공용 기록은 지워지지 않고 이 브라우저 화면에서만 숨겨집니다';
     } else {
       clearBtn.disabled = !(room.messages.length > 0) && !rt.running;
-      clearBtn.textContent = '🧹 이 주제 방 대화 지우기';
+      clearBtn.textContent = '이 주제 방 대화 지우기';
       clearBtn.title = '이 주제 방의 대화만 이 브라우저에서 지웁니다';
     }
   }
@@ -1936,7 +1920,7 @@ function stopRunning(note) {
 
 function startMeeting(topic) {
   if (rt.running) return;
-  if (currentRoom().results) { toast('회의 모드는 💬 AI 회의실이나 주제 방에서 써 주세요.'); return; }
+  if (currentRoom().results) { toast('회의 모드는 AI 회의실이나 주제 방에서 써 주세요.'); return; }
   topic = String(topic || '').trim();
   if (!topic) { toast('안건을 입력해 주세요.'); composerInput.focus(); return; }
   var room = currentRoom();
@@ -1962,7 +1946,7 @@ async function runMeeting(topic) {
   var prefix = roomTopicPrefix(room);
 
   addMessage(room, { type: 'system', text: '회의를 시작합니다 — 안건: ' + topic + ' · ' + rounds + '라운드 · 백엔드 연결' });
-  if (room.shared) postSharedMessage('🎙 회의 안건: ' + topic); /* 안건은 공용 기록에도 남긴다 */
+  if (room.shared) postSharedMessage('회의 안건: ' + topic); /* 안건은 공용 기록에도 남긴다 */
   saveState();
   renderHeader(); renderComposerArea(); renderStream(); renderRooms(); scrollToBottom();
 
@@ -2184,8 +2168,8 @@ function switchRoom(id) {
 function deleteRoom(id) {
   var r = findRoom(id);
   if (!r) return;
-  if (r.results) { toast('📋 결과물 방은 삭제할 수 없어요.'); return; }
-  if (r.shared) { toast('💬 AI 회의실은 삭제할 수 없어요. 대화만 화면에서 숨기려면 설정의 방 비우기를 써 주세요.'); return; }
+  if (r.results) { toast('결과물 방은 삭제할 수 없어요.'); return; }
+  if (r.shared) { toast('AI 회의실은 삭제할 수 없어요. 대화만 화면에서 숨기려면 설정의 방 비우기를 써 주세요.'); return; }
   if (rt.running) { toast('답을 준비하고 있어요. 끝난 뒤에 삭제할 수 있어요.'); return; }
   askConfirm('단톡방을 삭제할까요?', '‘' + r.title + '’ 방과 이 방의 대화 기록이 이 브라우저에서 지워집니다.', '삭제').then(function (ok) {
     if (!ok) return;
@@ -2201,7 +2185,7 @@ function deleteRoom(id) {
 function resetRoom() {
   var room = currentRoom();
   if (room.results) {
-    toast('📋 결과물 방은 비울 필요가 없어요. 각 항목의 “결과물에서 빼기”로 정리할 수 있어요.');
+    toast('결과물 방은 비울 필요가 없어요. 각 항목의 “결과물에서 빼기”로 정리할 수 있어요.');
     return;
   }
   if (!room.messages.length && !rt.running) return;
@@ -2291,7 +2275,7 @@ function handleStreamAction(btn) {
   if (!m) return;
   if (act === 'copy') { copyText(messageCopyText(m), '메시지를 복사했어요.'); return; }
   if (act === 'pin') {
-    if (pinMessage(m)) { rebuildResultsRoom(); renderRooms(); toast('📋 결과물 방에 찍어 뒀어요.'); }
+    if (pinMessage(m)) { rebuildResultsRoom(); renderRooms(); toast('결과물 방에 찍어 뒀어요.'); }
     else toast('이미 결과물 방에 있어요.');
   }
 }
@@ -2417,7 +2401,7 @@ async function copyText(text, okMsg) {
 
 function copyBoardRow() {
   var row = buildBoardRow(currentRoom());
-  if (!row) { toast('아직 완성된 회의 결론이 없습니다. 🎙 회의 모드를 켜고 회의를 끝내 주세요.'); return Promise.resolve(false); }
+  if (!row) { toast('아직 완성된 회의 결론이 없어요. 회의 모드를 켜고 회의를 끝내 주세요.'); return Promise.resolve(false); }
   return copyText(row, '협업 보드 행을 복사했어요 — Google 시트에 붙여넣기(Ctrl+V)하면 6개 열에 한 줄로 들어갑니다.');
 }
 
@@ -2527,9 +2511,9 @@ function domainOf(url) {
 }
 function roomLabelOf(r) {
   if (!r) return '';
-  if (r.results) return '📋 결과물';
-  if (r.shared) return '💬 AI 회의실';
-  return '💬 ' + (r.title || '주제 방');
+  if (r.results) return '결과물';
+  if (r.shared) return 'AI 회의실';
+  return (r.title || '주제 방');
 }
 function collectDrawerLinks(scope) {
   var rooms = scope === 'all' ? state.rooms : [currentRoom()];
@@ -2672,7 +2656,7 @@ function renderDrawer() {
 
   if (tab === 'links') {
     var links = collectDrawerLinks(scope);
-    var html = '<div class="drawer-sum"><span>🔗 링크 ' + links.length + '개</span><span class="grow"></span></div>';
+    var html = '<div class="drawer-sum"><span>링크 ' + links.length + '개</span><span class="grow"></span></div>';
     if (!links.length) html += '<div class="dempty">아직 공유된 링크가 없어요.<br>대화에 https:// 주소를 붙이면 여기에 자동으로 모여요.</div>';
     links.forEach(function (it) {
       html += '<div class="ditem">' +
@@ -2683,7 +2667,7 @@ function renderDrawer() {
         '<a class="durl" href="' + esc(it.url) + '" target="_blank" rel="noopener noreferrer">' + esc(clip(it.url, 140)) + '</a>' +
         (it.snippet ? '<div class="dsnip">' + esc(it.snippet) + '</div>' : '') +
         '<div class="dactions">' +
-        '<a class="dbtn y" href="' + esc(it.url) + '" target="_blank" rel="noopener noreferrer">열기 ↗</a>' +
+        '<a class="dbtn y" href="' + esc(it.url) + '" target="_blank" rel="noopener noreferrer">열기</a>' +
         '<button type="button" class="dbtn" data-dact="copy-url" data-url="' + esc(it.url) + '">링크 복사</button>' +
         (!it.memoId && it.roomId !== state.currentRoomId ? '<button type="button" class="dbtn" data-dact="goto-room" data-room="' + esc(it.roomId) + '">방으로</button>' : '') +
         '</div></div>';
@@ -2694,7 +2678,7 @@ function renderDrawer() {
 
   if (tab === 'files') {
     var files = collectDrawerFiles(scope);
-    var hf = '<div class="drawer-sum"><span>📎 파일 ' + files.length + '개</span><span class="grow"></span><span class="dscope-note">한 파일 8MB · 서버 저장</span></div>';
+    var hf = '<div class="drawer-sum"><span>파일 ' + files.length + '개</span><span class="grow"></span><span class="dscope-note">한 파일 8MB</span></div>';
     if (!files.length) hf += '<div class="dempty">아직 공유된 파일이 없어요.<br>대화창 왼쪽 <b>＋</b> 버튼으로 사진·PDF·문서를 올리면 여기에도 모여요.</div>';
     files.forEach(function (it) {
       hf += '<div class="ditem dfitem">' +
@@ -2707,7 +2691,7 @@ function renderDrawer() {
         '<span class="dtime">' + esc(fmtRoomListTime(it.time)) + '</span></div>' +
         '<div class="dsnip">' + esc(it.who) + ' · ' + esc((extOf(it.name || it.url) || 'file').toUpperCase()) + '</div>' +
         '<div class="dactions">' +
-        '<a class="dbtn y" href="' + esc(it.url) + '" target="_blank" rel="noopener noreferrer">열기 ↗</a>' +
+        '<a class="dbtn y" href="' + esc(it.url) + '" target="_blank" rel="noopener noreferrer">열기</a>' +
         '<button type="button" class="dbtn" data-dact="copy-url" data-url="' + esc(it.url) + '">링크 복사</button>' +
         (it.roomId && it.roomId !== state.currentRoomId ? '<button type="button" class="dbtn" data-dact="goto-room" data-room="' + esc(it.roomId) + '">방으로</button>' : '') +
         '</div></div></div>';
@@ -2718,7 +2702,7 @@ function renderDrawer() {
 
   if (tab === 'results') {
     var items = collectDrawerResults();
-    var html2 = '<div class="drawer-sum"><span>📋 결과물 방 · ' + items.length + '개</span><span class="grow"></span>' +
+    var html2 = '<div class="drawer-sum"><span>결과물 · ' + items.length + '개</span><span class="grow"></span>' +
       '<button type="button" class="dbtn" data-dact="dl-md-all"' + (items.length ? '' : ' disabled') + '>전체 .md</button>' +
       '<button type="button" class="dbtn" data-dact="dl-txt-all"' + (items.length ? '' : ' disabled') + '>전체 .txt</button></div>';
     if (!items.length) html2 += '<div class="dempty">아직 결과물이 없어요.<br>AI 회의실에서 글에 <b>결과물로 보내기</b>를 누르거나, 결과가 <b>[결과]</b> 태그로 오면 여기 모여요.</div>';
@@ -2732,7 +2716,7 @@ function renderDrawer() {
         '<div class="dtxt">' + esc(clip(m.text || '', 280)) + '</div>' +
         '<div class="dactions">' +
         '<button type="button" class="dbtn" data-dact="copy-result" data-mid="' + esc(m.id || '') + '">복사</button>' +
-        (typeof m.seq === 'number' ? '<button type="button" class="dbtn" data-dact="view-result" data-seq="' + m.seq + '">↗ 회의실에서 보기</button>' : '') +
+        (typeof m.seq === 'number' ? '<button type="button" class="dbtn" data-dact="view-result" data-seq="' + m.seq + '">AI 회의실에서 보기</button>' : '') +
         '<button type="button" class="dbtn" data-dact="dl-md-one" data-mid="' + esc(m.id || '') + '">.md</button>' +
         '<button type="button" class="dbtn" data-dact="dl-txt-one" data-mid="' + esc(m.id || '') + '">.txt</button>' +
         '</div></div>';
@@ -2749,7 +2733,7 @@ function renderDrawer() {
     '<label class="dlabel" for="memoText">링크(URL) 또는 메모</label>' +
     '<textarea id="memoText" class="dinput dtextarea" rows="3" placeholder="https://... 또는 메모 내용을 적어 주세요"></textarea>' +
     '<button type="button" class="dbtn y dsubmit" data-dact="memo-add">＋ 자료함에 저장</button>' +
-    '<p class="dnote">메모·링크는 이 브라우저(localStorage)에만 저장돼요. 실제 파일(PDF·이미지·문서)은 대화창 왼쪽 <b>＋</b> 버튼으로 올려 서버에 공유할 수 있어요(한 파일 8MB까지 · ‘파일’ 탭에 모여요).</p>' +
+    '<p class="dnote">메모·링크는 이 브라우저에만 저장돼요. 파일은 대화창 왼쪽 ＋ 버튼으로 올려 공유할 수 있어요(한 파일 8MB까지).</p>' +
     '</div>';
   html3 += '<div class="dsec-title">저장된 메모 · 링크 ' + memos.length + '개</div>';
   if (!memos.length) html3 += '<div class="dempty">아직 저장한 메모가 없어요.</div>';
@@ -2762,7 +2746,7 @@ function renderDrawer() {
       '<span class="dtime">' + esc(fmtRoomListTime(mm.createdAt)) + '</span></div>' +
       (mm.text ? '<div class="dtxt">' + esc(mm.text) + '</div>' : '') +
       '<div class="dactions">' +
-      urls.map(function (u) { return '<a class="dbtn y" href="' + esc(u) + '" target="_blank" rel="noopener noreferrer">열기 ↗</a>'; }).join('') +
+      urls.map(function (u) { return '<a class="dbtn y" href="' + esc(u) + '" target="_blank" rel="noopener noreferrer">열기</a>'; }).join('') +
       '<button type="button" class="dbtn" data-dact="memo-copy" data-memo="' + esc(mm.id) + '">복사</button>' +
       '<button type="button" class="dbtn" data-dact="memo-del" data-memo="' + esc(mm.id) + '">삭제</button>' +
       '</div></div>';
@@ -2949,11 +2933,11 @@ async function uploadSingleFile(file, room) {
     saveState();
     rebuildResultsRoom();
   } else {
-    optimistic = addMessage(room, { type: 'user', text: '📎 ' + file.name + '\n⬆️ 올리는 중…', name: myName(), mine: true, clientId: clientId, uploading: true });
+    optimistic = addMessage(room, { type: 'user', text: '📎 ' + file.name + '\n올리는 중…', name: myName(), mine: true, clientId: clientId, uploading: true });
   }
   renderStream({ forceBottom: true });
   renderRooms();
-  toast('📎 ' + file.name + ' 올리는 중…');
+  toast(file.name + ' 올리는 중…');
   try {
     var b64 = await readFileBase64(file);
     var mime = file.type || mimeFromName(file.name);
@@ -2984,12 +2968,12 @@ async function uploadSingleFile(file, room) {
       saveState();
       renderStream(); renderRooms(); renderHeader();
       refreshPresenceUI(true);
-      toast('📎 ' + file.name + ' 올렸어요.');
+      toast(file.name + ' 올렸어요.');
     } else {
       /* 응답에 행이 없으면 공용 기록을 다시 받아 온다 */
       if (room.results) { optimistic.text = '📎 ' + file.name; saveState(); rebuildResultsRoom(); }
       setTimeout(function () { fetchSharedMessages(false); }, 600);
-      toast('📎 ' + file.name + ' 올렸어요.');
+      toast(file.name + ' 올렸어요.');
     }
   } catch (err) {
     /* 실패: 올리는 중 표시를 되돌린다 */
@@ -3002,7 +2986,7 @@ async function uploadSingleFile(file, room) {
       if (!room.shared) saveState();
     }
     renderStream(); renderRooms();
-    toast('📎 업로드 실패 — ' + (err && err.message ? err.message : String(err)));
+    toast('업로드 실패 — ' + (err && err.message ? err.message : String(err)));
   }
 }
 async function handleAttachmentFiles(fileList) {
@@ -3012,7 +2996,7 @@ async function handleAttachmentFiles(fileList) {
   for (var i = 0; i < files.length; i++) {
     var f = files[i];
     if (f.size > MAX_UPLOAD_BYTES) {
-      toast('📎 ' + f.name + ' — 한 파일당 8MB까지 올릴 수 있어요. (' + (f.size / (1024 * 1024)).toFixed(1) + 'MB)');
+      toast(f.name + ' — 한 파일당 8MB까지 올릴 수 있어요. (' + (f.size / (1024 * 1024)).toFixed(1) + 'MB)');
       continue;
     }
     await uploadSingleFile(f, room);

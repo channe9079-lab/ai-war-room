@@ -40,6 +40,7 @@ a{ color:#2B6CB0; }
 }
 .icon-btn:hover{ background:#F1F4F7; }
 .icon-btn:disabled{ opacity:.3; cursor:default; }
+.ico-svg{ width:18px; height:18px; display:block; }
 .side-list{ flex:1; min-height:0; overflow-y:auto; padding:2px 8px 10px; display:flex; flex-direction:column; gap:2px; }
 .side-foot{ flex:none; padding:10px 12px calc(12px + env(safe-area-inset-bottom)); border-top:1px solid #EEF1F4; }
 .new-room-btn{
@@ -60,10 +61,10 @@ a{ color:#2B6CB0; }
 .room-item:hover{ background:#F5F7F9; }
 .room-item.active{ background:#EEF4F9; }
 .room-item:focus-visible{ outline-offset:-2px; }
-.room-ava{ width:46px; height:46px; border-radius:16px; flex:none; display:grid; place-items:center; font-size:21px; background:#EAF2F8; }
-.room-ava.results{ background:#FFF1B8; }
-.room-ava.shared{ background:#DCEBF9; }
-.room-ava.topic{ background:#E7F0F7; }
+.room-ava{ width:46px; height:46px; border-radius:16px; flex:none; display:grid; place-items:center; font-size:17px; font-weight:800; letter-spacing:-.02em; background:#EAF2F8; color:#3E5568; }
+.room-ava.results{ background:#FFF1B8; color:#7A5F00; }
+.room-ava.shared{ background:#DCEBF9; color:#2F5A82; }
+.room-ava.topic{ background:#E7F0F7; color:#3E5568; }
 .room-info{ flex:1; min-width:0; display:flex; flex-direction:column; gap:1px; }
 .room-top{ display:flex; align-items:baseline; gap:6px; }
 .room-name{ flex:1; min-width:0; font-size:14.5px; font-weight:800; color:#1E242B; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; letter-spacing:-.01em; }
@@ -271,8 +272,10 @@ a{ color:#2B6CB0; }
 .composer-row{ display:flex; align-items:flex-end; gap:8px; }
 .attach-btn{
   width:40px; height:40px; border-radius:50%; border:1px solid #E1E7ED; background:#fff; color:#4A5663;
-  font-size:22px; font-weight:700; line-height:1; display:grid; place-items:center; flex:none; padding:0 0 3px; -webkit-tap-highlight-color:transparent;
+  line-height:1; display:grid; place-items:center; flex:none; padding:0; -webkit-tap-highlight-color:transparent;
 }
+.attach-btn .ico-svg{ width:19px; height:19px; }
+.send-btn .ico-svg{ width:20px; height:20px; }
 .attach-btn:hover{ background:#F1F4F7; }
 .attach-btn:active{ transform:scale(.95); }
 /* 첨부물 — 이미지 썸네일 · 파일 카드 */
