@@ -1,7 +1,7 @@
 'use strict';
 
 /* ============================================================
- * AI 팀 단톡방 — 카카오톡 UX · 결과물 방 · AI 회의실 버전 (v6 · 이름 호출 대상 자동 인식 v6.7)
+ * AI 팀 단톡방 — 카카오톡 UX · 결과물 방 · AI 회의실 버전 (v6 · 이름 호출 대상 자동 인식 v6.7 · 1:1 방 기록 연동·첨부 걸어 보내기 v6.8)
  *  - 방 3종: 📋 결과물(id results, 기본 시작 방) / 💬 AI 회의실(id shared) / ＋ 새 단톡방(주제 방)
  *    · 결과물 : 병찬 님이 결과물 방에서 보낸 지시(+그 직접 답) · 서버 공용 기록에서 결과 태그/완료 보고를
  *      만족하는 최종 결과만 · 회의실에서 '결과물로 보내기'로 이 브라우저에 찍어 둔 핀(pin)
@@ -16,7 +16,7 @@
  * ============================================================ */
 
 var LS_KEY = 'ai-war-room:v1';
-var APP_VERSION = '6.7.0';
+var APP_VERSION = '6.8.0';
 var API_BASE = 'https://ai-war-room-api.vercel.app';
 
 var ORDER1 = ['jarvis', 'gemini', 'friday', 'pickle'];
@@ -180,6 +180,8 @@ function askBackend(message, targets, history, opts) {
   var body = { message: message, targets: targets, history: history || [], name: myName() };
   if (opts.clientId) body.clientId = opts.clientId;
   if (opts.logText !== undefined) body.logText = opts.logText;
+  /* 1:1 방 이름(v6.7) — 백엔드가 메시지 앞에 "[1:1 방: …]"을 붙여 상대가 어느 방인지 구분한다. */
+  if (opts.room) body.room = String(opts.room).slice(0, 60);
   return fetch(API_BASE + '/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -263,6 +265,78 @@ function findTopicRoomIdByTitle(title) {
     if (r.shared) continue;
     if (normAuthorName(r.title || r.topic || '') === t) return r.id;
   }
+  /* "피클·자비스" 처럼 가운뎃점 주변 공백·별칭 철자가 달라도 AI 1:1 방 이름이면 그 방으로 */
+  return pairRoomIdFromLabel(title) || '';
+}
+/* ---------- v6.8: 서버 1:1 방 기록을 각 1:1 방으로 읽어 온다 ----------
+   서버 행은 row.room, 또는 본문 앞의 [1:1 방: …] / [단톡방 주제: …] 로 어느 1:1 방인지 알려준다.
+   "자비스·프라이데이" · "자비스 · 프라이데이" · "피클·Gemini" 같은 표기를 같은 방으로 묶는다. */
+var ONE_ON_ONE_PREFIX_RE = /^\s*\[1:1\s*방\s*:\s*([^\]]*)\]\s*/;
+function oneOnOnePrefixOf(text) {
+  var m = ONE_ON_ONE_PREFIX_RE.exec(String(text == null ? '' : text));
+  return m ? m[1].trim() : '';
+}
+function stripOneOnOnePrefix(text) {
+  return String(text == null ? '' : text).replace(ONE_ON_ONE_PREFIX_RE, '');
+}
+/* 말풍선에 보여줄 필요 없는 라우팅 접두어([1:1 방: …] · [단톡방 주제: …])를 앞에서부터 걷어낸다. */
+function stripRoutingPrefixes(text) {
+  var t = String(text == null ? '' : text);
+  for (var i = 0; i < 3; i++) {
+    var next = stripTopicPrefix(stripOneOnOnePrefix(t));
+    if (next === t) break;
+    t = next;
+  }
+  return t;
+}
+/* /api/send 가 앞에 붙인 "자비스: " 같은 보낸 사람 이름 꼬리표를 떼어 낸다. */
+function stripSenderPrefix(text, name) {
+  var t = String(text == null ? '' : text);
+  var n = String(name || '').trim();
+  if (!n) return t;
+  var re;
+  try { re = new RegExp('^' + escapeRegExp(n) + '\\s*[:：]\\s*'); } catch (e) { return t; }
+  return re.test(t) ? t.replace(re, '') : t;
+}
+function pairRoomIdFromLabel(label) {
+  var s = String(label == null ? '' : label).replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  var parts = s.split(/\s*[·・•∙,/|&]\s*/).filter(Boolean);
+  if (parts.length < 2) parts = s.split(/\s+/).filter(Boolean);
+  var ids = [];
+  for (var i = 0; i < parts.length; i++) {
+    var m = resolveMemberByName(parts[i]);
+    if (!m || ids.indexOf(m.id) !== -1) return '';
+    ids.push(m.id);
+  }
+  if (ids.length !== 2) return '';
+  ids.sort();
+  var want = ids.join('+');
+  var rooms = (state && state.rooms) || [];
+  for (var j = 0; j < rooms.length; j++) {
+    var r = rooms[j];
+    if (!r || !r.pair || r.pair.length !== 2) continue;
+    if (r.pair.slice().sort().join('+') === want) return r.id;
+  }
+  return '';
+}
+function pairRoomById(id) {
+  if (!id) return null;
+  var rooms = (state && state.rooms) || [];
+  for (var i = 0; i < rooms.length; i++) {
+    if (rooms[i] && rooms[i].id === id && rooms[i].pair && rooms[i].pair.length) return rooms[i];
+  }
+  return null;
+}
+/* 이 서버 행이 어느 1:1 방의 기록인지: row.room 필드 · [1:1 방: …] · [단톡방 주제: …](1:1 방 이름) */
+function pairRoomIdOfRow(row) {
+  if (!row) return '';
+  var candidates = [row.room, oneOnOnePrefixOf(row.text), topicPrefixTitle(row.text)];
+  for (var i = 0; i < candidates.length; i++) {
+    if (!candidates[i]) continue;
+    var id = pairRoomIdFromLabel(candidates[i]);
+    if (id) return id;
+  }
   return '';
 }
 function serverRowToMessage(row) {
@@ -311,6 +385,16 @@ function mergeServerMessages(rows, room) {
     var author = rowAuthor(row);
     var isTopicUserRow = false;
     var topicRoomId = '';
+    /* v6.8: 서버의 1:1 방 행은 그 1:1 방으로 바로 보낸다. AI 회의실·결과물·다른 방에는 넣지 않는다. */
+    var pairRouteId = pairRoomIdOfRow(row);
+    if (pairRouteId) {
+      if (state.topicRowSeqs[key] !== pairRouteId) { state.topicRowSeqs[key] = pairRouteId; changed = true; }
+      if (room.id !== pairRouteId) {
+        var routeRoom = pairRoomById(pairRouteId);
+        if (routeRoom && mergeServerMessages([row], routeRoom)) changed = true;
+        return;
+      }
+    }
     if (author.kind === 'user') {
       var pt = topicPrefixTitle(row.text);
       if (pt) {
@@ -333,8 +417,14 @@ function mergeServerMessages(rows, room) {
       }
       /* 주제 방 질문 뒤에 이어지는 멤버 답(같은 묶음)도 공용 방에 넣지 않는다. */
       if (topicAnchor && author.kind === 'member' && !author.viaUserName && row.seq > topicAnchor.seq) {
-        state.topicRowSeqs[key] = topicAnchor.roomId || TOPIC_HIDDEN_ROOM;
+        var anchorRoomId = topicAnchor.roomId || TOPIC_HIDDEN_ROOM;
+        state.topicRowSeqs[key] = anchorRoomId;
         changed = true;
+        /* 그 답이 1:1 방 대화의 답이면 그 1:1 방에도 넣는다. */
+        var anchorPairRoom = pairRoomById(anchorRoomId);
+        if (anchorPairRoom && anchorPairRoom.id !== room.id) {
+          if (mergeServerMessages([row], anchorPairRoom)) changed = true;
+        }
         return;
       }
       if (row.seq <= (state.clearedBeforeSeq || 0)) return; /* 내 화면에서 숨긴 구간 */
@@ -344,8 +434,10 @@ function mergeServerMessages(rows, room) {
       if (isTopicUserRow) topicAnchor = { seq: row.seq, roomId: room.id };
     }
     var msg = serverRowToMessage(row);
-    /* 서버 기록에는 주제 맥락 앞문장이 붙어 있으니 말풍선에는 알맹이만 보여준다. */
-    if (msg.type === 'user') msg.text = stripTopicPrefix(msg.text);
+    /* 서버 기록에는 주제 맥락 · 1:1 방 앞문장이 붙어 있으니 말풍선에는 알맹이만 보여준다. */
+    var hadOneOnePrefix = !!oneOnOnePrefixOf(row.text);
+    if (msg.type === 'user') msg.text = stripRoutingPrefixes(msg.text);
+    else if (hadOneOnePrefix) msg.text = stripSenderPrefix(stripRoutingPrefixes(msg.text), msg.name);
     var idx = -1;
     for (var i = 0; i < room.messages.length; i++) {
       var m = room.messages[i];
@@ -772,6 +864,7 @@ function isResultServerRow(row) {
   if (row.status === 'pending') return false;
   if (isTopicRowSeq(row.seq)) return false;
   if (topicPrefixTitle(row.text)) return false;
+  if (oneOnOnePrefixOf(row.text)) return false; /* v6.8: 1:1 방 행은 결과물 방에 넣지 않는다 */
   var author = rowAuthor(row);
   if (author.kind !== 'member') return false;
   var text = String(row.text == null ? '' : row.text).trim();
@@ -1869,11 +1962,11 @@ function stripTopicPrefix(text) {
   return String(text == null ? '' : text).replace(/^\[단톡방 주제: [^\]]*\]\s*/, '');
 }
 
-function sendChatMessage(text) {
+function sendChatMessage(text, attachNote) {
   var room = currentRoom();
   var replyPrefix = replyPrefixFor(replyTarget);
   var fullText = replyPrefix ? (replyPrefix + text) : text;
-  if (room.results) { sendFromResults(fullText, text); return; }
+  if (room.results) { sendFromResults(fullText, text, attachNote); return; }
   var pm = parseMentions(text);
   var isPairRoom = !!(room.pair && room.pair.length);
   /* 이름만 부른 경우(v6.7): 1:1 방에서는 그 방의 두 멤버만 후보로 본다. */
@@ -1941,10 +2034,10 @@ function sendChatMessage(text) {
   }
   targets.sort(function (a, b) { return ORDER1.indexOf(a) - ORDER1.indexOf(b); });
   targets = targets.slice(0, 4); /* @모두 포함 최대 4번까지 이어 말하기 제한 */
-  runChatReplies(fullText, targets, clientId);
+  runChatReplies(fullText, targets, clientId, attachNote);
 }
 
-async function runChatReplies(rawText, targets, clientId) {
+async function runChatReplies(rawText, targets, clientId, attachNote) {
   var room = currentRoom();
   var runId = ++rt.runId;
   rt.running = true;
@@ -1954,18 +2047,22 @@ async function runChatReplies(rawText, targets, clientId) {
   rt.typingMember = null;
   rt.inflight = targets.slice();
   var clean = stripMentions(rawText) || rawText;
+  /* v6.8: 걸어 둔 첨부를 보냈으면 AI가 읽을 메시지에 첨부 파일 URL을 붙인다(기록에는 업로드 행이 따로 남는다). */
+  var askClean = attachNote ? (clean + '\n\n' + attachNote) : clean;
   var history = roomHistory(room).slice(0, -1); /* 방금 보낸 내 메시지 제외 */
   var prefix = roomTopicPrefix(room);
-  var askMessage = prefix ? prefix + '\n' + clean : clean;
+  var askMessage = prefix ? prefix + '\n' + askClean : askClean;
   /* 주제별 방의 서버 기록에는 주제를 앞에 붙여 남긴다(공용 방에는 seq 매핑으로 안 보이고, 공간에는 맥락이 보임). */
   var logText = prefix ? (prefix + ' ' + rawText) : rawText;
+  var roomName = (room && room.pairRoom && room.pair && room.pair.length) ? oneLine(room.title || room.topic || '') : '';
+  var askOpts = { clientId: clientId, logText: logText };
+  if (roomName) askOpts.room = roomName; /* 1:1 방에서만 room 필드를 보낸다(공용 방·결과물 방은 기존 그대로) */
   renderComposerArea();
   try {
     var first = memberById(targets[0]);
     if (first) showTyping(first.id);
     refreshPresenceUI(true);
-    var data = await askBackend(askMessage, targets.length >= 4 ? ['all'] : targets, history,
-      { clientId: clientId, logText: logText });
+    var data = await askBackend(askMessage, targets.length >= 4 ? ['all'] : targets, history, askOpts);
     checkRun(runId);
     removeTyping();
     if (data && data.logError) {
@@ -2026,7 +2123,7 @@ async function runChatReplies(rawText, targets, clientId) {
 }
 
 /* 결과물 방으로 보낸 병찬 님 지시에 대한 AI 답 (공용 기록에 남기고, 결과물 방에는 ‘직접 답’으로 보인다) */
-async function runResultsReplies(rawText, targets, clientId, sent) {
+async function runResultsReplies(rawText, targets, clientId, sent, attachNote) {
   var shared = sharedRoom();
   var runId = ++rt.runId;
   rt.running = true;
@@ -2036,13 +2133,14 @@ async function runResultsReplies(rawText, targets, clientId, sent) {
   rt.typingMember = null;
   rt.inflight = targets.slice();
   var clean = stripMentions(rawText) || rawText;
+  var askText = attachNote ? (clean + '\n\n' + attachNote) : clean;
   var history = roomHistory(shared).slice(-20);
   renderComposerArea();
   try {
     var first = memberById(targets[0]);
     if (first) showTyping(first.id);
     refreshPresenceUI(true);
-    var data = await askBackend(clean, targets.length >= 4 ? ['all'] : targets, history, { clientId: clientId, logText: rawText });
+    var data = await askBackend(askText, targets.length >= 4 ? ['all'] : targets, history, { clientId: clientId, logText: rawText });
     checkRun(runId);
     removeTyping();
     if (data && data.logError) toast('공용 기록 저장 실패 — ' + data.logError);
@@ -2093,7 +2191,7 @@ async function runResultsReplies(rawText, targets, clientId, sent) {
 }
 
 /* 결과물 방에서 지시 보내기: 공용 기록에 남기고, 멘션이 있으면 바로 답을 받는다. */
-function sendFromResults(text, rawForMentions) {
+function sendFromResults(text, rawForMentions, attachNote) {
   var shared = sharedRoom();
   var pm = parseMentions(typeof rawForMentions === 'string' ? rawForMentions : text);
   var clientId = newClientId();
@@ -2114,7 +2212,7 @@ function sendFromResults(text, rawForMentions) {
   if (targets.length) {
     targets.sort(function (a, b) { return ORDER1.indexOf(a) - ORDER1.indexOf(b); });
     targets = targets.slice(0, 4);
-    runResultsReplies(text, targets, clientId, sent);
+    runResultsReplies(text, targets, clientId, sent, attachNote);
     return;
   }
   fetch(API_BASE + '/api/messages', {
@@ -2366,6 +2464,7 @@ function sendUserNote(text) {
 
 function primaryAction() {
   var text = composerInput.value.trim();
+  if (stagedBusy) { toast('첨부를 올리는 중이에요…'); return; }
   if (rt.running) {
     if (rt.kind === 'meeting') {
       if (!text) return;
@@ -2377,13 +2476,25 @@ function primaryAction() {
     }
     return;
   }
-  if (!text) { composerInput.focus(); return; }
+  if (!text && !stagedFiles.length) { composerInput.focus(); return; }
   composerInput.value = '';
   autosize();
   if (ui.meetingMode) {
     var mtext = stripMentions(text) || text;
     clearReply();
+    if (stagedFiles.length) {
+      flushStagedSend(text, { uploadOnly: true }).then(function (uploads) {
+        var note = buildAttachNote(uploads);
+        startMeeting(mtext ? (note ? mtext + '\n\n' + note : mtext) : note);
+      });
+      return;
+    }
     startMeeting(mtext);
+    return;
+  }
+  if (stagedFiles.length) {
+    /* v6.8: 걸어 둔 사진/파일을 올린 뒤, 쓴 메시지가 있으면 그 첨부 URL을 붙여 AI에게 한 번에 보낸다. */
+    flushStagedSend(text).then(function () { clearReply(); });
     return;
   }
   sendChatMessage(text);
@@ -3326,7 +3437,8 @@ function extractUploadRows(data) {
   if (Array.isArray(data.messages)) data.messages.forEach(function (r) { if (r && typeof r.seq === 'number') rows.push(r); });
   return rows;
 }
-async function uploadSingleFile(file, room) {
+async function uploadSingleFile(file, room, opts) {
+  opts = opts || {};
   var clientId = newClientId();
   var optimistic = null;
   if (room.results) {
@@ -3339,7 +3451,7 @@ async function uploadSingleFile(file, room) {
   }
   renderStream({ forceBottom: true });
   renderRooms();
-  toast(file.name + ' 올리는 중…');
+  if (!opts.quiet) toast(file.name + ' 올리는 중…');
   try {
     var b64 = await readFileBase64(file);
     var mime = file.type || mimeFromName(file.name);
@@ -3370,12 +3482,14 @@ async function uploadSingleFile(file, room) {
       saveState();
       renderStream(); renderRooms(); renderHeader();
       refreshPresenceUI(true);
-      toast(file.name + ' 올렸어요.');
+      if (!opts.quiet) toast(file.name + ' 올렸어요.');
+      return { url: String((data && data.url) || (rows[0] && uniqueUrls(rows[0].text)[0]) || ''), row: rows[0] || null };
     } else {
       /* 응답에 행이 없으면 공용 기록을 다시 받아 온다 */
       if (room.results) { optimistic.text = '📎 ' + file.name; saveState(); rebuildResultsRoom(); }
       setTimeout(function () { fetchSharedMessages(false); }, 600);
-      toast(file.name + ' 올렸어요.');
+      if (!opts.quiet) toast(file.name + ' 올렸어요.');
+      return { url: String((data && data.url) || ''), row: null };
     }
   } catch (err) {
     /* 실패: 올리는 중 표시를 되돌린다 */
@@ -3389,6 +3503,7 @@ async function uploadSingleFile(file, room) {
     }
     renderStream(); renderRooms();
     toast('업로드 실패 — ' + (err && err.message ? err.message : String(err)));
+    return null;
   }
 }
 async function handleAttachmentFiles(fileList) {
@@ -3403,6 +3518,107 @@ async function handleAttachmentFiles(fileList) {
     }
     await uploadSingleFile(f, room);
   }
+}
+
+/* ---------- v6.8: 보낼 첨부 미리 걸어 두기 (붙여넣기 · 드래그&드롭 · ＋) ----------
+   사진/파일을 고르면 바로 올리지 않고 입력창 위에 미리보기 칩으로 걸어 둔다.
+   메시지를 써서 한 번에 보내면 업로드한 파일 URL을 그 말(이름을 부른 AI)에게 함께 보낸다. */
+var stagedFiles = [];   /* [{ id, file, previewUrl }] */
+var stagedBusy = false; /* 업로드+전송 중 중복 전송 방지 */
+var stagedSeq = 0;
+
+function stageFiles(fileList) {
+  var files = Array.prototype.slice.call(fileList || []);
+  if (!files.length) return [];
+  var added = [];
+  files.forEach(function (f) {
+    if (!f) return;
+    if (typeof f.size === 'number' && f.size > MAX_UPLOAD_BYTES) {
+      toast((f.name || '파일') + ' — 한 파일당 8MB까지 올릴 수 있어요. (' + (f.size / (1024 * 1024)).toFixed(1) + 'MB)');
+      return;
+    }
+    var previewUrl = '';
+    try {
+      if (/^image\//i.test(f.type || '') || IMG_EXT_RE.test(f.name || '')) previewUrl = URL.createObjectURL(f);
+    } catch (e) {}
+    var item = { id: 'st' + (++stagedSeq), file: f, previewUrl: previewUrl };
+    stagedFiles.push(item);
+    added.push(item);
+  });
+  if (added.length) renderStagedAttachments();
+  return added;
+}
+function removeStagedFile(id) {
+  for (var i = 0; i < stagedFiles.length; i++) {
+    if (stagedFiles[i].id === id) {
+      try { if (stagedFiles[i].previewUrl) URL.revokeObjectURL(stagedFiles[i].previewUrl); } catch (e) {}
+      stagedFiles.splice(i, 1);
+      break;
+    }
+  }
+  renderStagedAttachments();
+}
+function clearStagedFiles() {
+  stagedFiles.forEach(function (s) { try { if (s.previewUrl) URL.revokeObjectURL(s.previewUrl); } catch (e) {} });
+  stagedFiles = [];
+  renderStagedAttachments();
+}
+function renderStagedAttachments() {
+  var bar = $('#stagedBar');
+  if (!bar) return;
+  if (!stagedFiles.length) { bar.hidden = true; bar.innerHTML = ''; return; }
+  bar.hidden = false;
+  var html = '';
+  stagedFiles.forEach(function (s) {
+    var f = s.file;
+    var name = f.name || '이미지';
+    var th = s.previewUrl
+      ? '<span class="staged-thumb"><img src="' + esc(s.previewUrl) + '" alt=""></span>'
+      : '<span class="staged-thumb">' + fileIconFor(name) + '</span>';
+    html += '<span class="staged-chip" data-staged-id="' + esc(s.id) + '">' + th +
+      '<span class="staged-name">' + esc(name) + '</span>' +
+      '<button type="button" class="staged-x" data-staged-rm="' + esc(s.id) + '" aria-label="' + esc(name) + ' 첨부 취소" title="첨부 취소">✕</button></span>';
+  });
+  bar.innerHTML = html;
+}
+function filesFromClipboard(cd) {
+  if (!cd) return [];
+  var out = [];
+  var items = cd.items ? Array.prototype.slice.call(cd.items) : [];
+  items.forEach(function (it) {
+    if (!it || it.kind !== 'file') return;
+    try { var f = it.getAsFile && it.getAsFile(); if (f) out.push(f); } catch (e) {}
+  });
+  if (!out.length && cd.files && cd.files.length) out = Array.prototype.slice.call(cd.files);
+  return out;
+}
+function buildAttachNote(uploads) {
+  if (!uploads || !uploads.length) return '';
+  var lines = uploads.map(function (u) { return '- ' + (u.name || fileNameFromUrl(u.url)) + ': ' + u.url; });
+  return '[첨부 파일]\n' + lines.join('\n');
+}
+/* 걸어 둔 첨부를 올리고, 메시지가 있으면 그 첨부 URL을 붙여 AI에게 보낸다.
+   opts.uploadOnly = true 면 올리기만 하고 올린 목록([{name,url}])을 돌려준다(회의 모드용). */
+async function flushStagedSend(text, opts) {
+  opts = opts || {};
+  if (stagedBusy) return null;
+  var items = stagedFiles.slice();
+  if (!items.length) { if (text && !opts.uploadOnly) sendChatMessage(text); return []; }
+  var room = currentRoom();
+  stagedBusy = true;
+  clearStagedFiles();
+  var uploads = [];
+  try {
+    for (var i = 0; i < items.length; i++) {
+      var f = items[i].file;
+      var up = await uploadSingleFile(f, room, { quiet: true });
+      if (up && up.url) uploads.push({ name: f.name || fileNameFromUrl(up.url), url: up.url });
+    }
+    if (text && !opts.uploadOnly) sendChatMessage(text, buildAttachNote(uploads));
+  } finally {
+    stagedBusy = false;
+  }
+  return uploads;
 }
 
 /* ============================================================
@@ -3487,13 +3703,78 @@ function bindEvents() {
     });
   }
 
-  /* 파일 첨부 (＋ 버튼) */
+  /* 파일 첨부 (＋ 버튼) — v6.8: 바로 올리지 않고 입력창 위에 걸어 두고, 보낼 때 올린다 */
   if (attachBtnEl && attachInputEl) {
     attachBtnEl.addEventListener('click', function () { attachInputEl.click(); });
     attachInputEl.addEventListener('change', function (e) {
       var fs = e.target.files;
-      if (fs && fs.length) handleAttachmentFiles(fs);
+      if (fs && fs.length) stageFiles(fs);
       e.target.value = '';
+    });
+  }
+
+  /* v6.8: 사진 붙여넣기( Ctrl/Cmd+V ) · 드래그&드롭으로도 첨부를 걸어 둔다 */
+  if (composerInput) {
+    composerInput.addEventListener('paste', function (e) {
+      var files = filesFromClipboard(e.clipboardData);
+      if (!files.length) return; /* 글 붙여넣기는 그대로 */
+      e.preventDefault();
+      stageFiles(files);
+    });
+  }
+  document.addEventListener('paste', function (e) {
+    if (e.defaultPrevented) return;
+    var t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    var files = filesFromClipboard(e.clipboardData);
+    if (!files.length) return;
+    e.preventDefault();
+    stageFiles(files);
+  });
+  var roomPaneEl = $('#roomPane');
+  function dragHasFiles(e) {
+    var dt = e && e.dataTransfer;
+    if (!dt) return false;
+    if (dt.types) {
+      for (var di = 0; di < dt.types.length; di++) { if (dt.types[di] === 'Files') return true; }
+    }
+    return !!(dt.files && dt.files.length);
+  }
+  var dragDepth = 0;
+  if (roomPaneEl) {
+    roomPaneEl.addEventListener('dragenter', function (e) {
+      if (!dragHasFiles(e)) return;
+      e.preventDefault();
+      dragDepth++;
+      roomPaneEl.classList.add('dragging');
+    });
+    roomPaneEl.addEventListener('dragover', function (e) {
+      if (!dragHasFiles(e)) return;
+      e.preventDefault();
+      try { e.dataTransfer.dropEffect = 'copy'; } catch (err) {}
+    });
+    roomPaneEl.addEventListener('dragleave', function (e) {
+      if (!dragHasFiles(e)) return;
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (!dragDepth) roomPaneEl.classList.remove('dragging');
+    });
+    roomPaneEl.addEventListener('drop', function (e) {
+      if (!dragHasFiles(e)) return;
+      e.preventDefault();
+      dragDepth = 0;
+      roomPaneEl.classList.remove('dragging');
+      var dropFiles = (e.dataTransfer && e.dataTransfer.files) ? Array.prototype.slice.call(e.dataTransfer.files) : [];
+      if (dropFiles.length) stageFiles(dropFiles);
+    });
+  }
+  /* 바깥 창에 파일을 놓았을 때 브라우저가 파일을 열지 않게 */
+  document.addEventListener('dragover', function (e) { if (dragHasFiles(e)) e.preventDefault(); });
+  document.addEventListener('drop', function (e) { if (dragHasFiles(e)) e.preventDefault(); });
+  var stagedBarNode = $('#stagedBar');
+  if (stagedBarNode) {
+    stagedBarNode.addEventListener('click', function (e) {
+      var x = e.target.closest ? e.target.closest('[data-staged-rm]') : null;
+      if (x) { e.preventDefault(); removeStagedFile(x.getAttribute('data-staged-rm')); composerInput.focus(); }
     });
   }
 
@@ -3845,6 +4126,16 @@ function init() {
     newRoom: newRoom,
     parseMentions: parseMentions,
     stripMentions: stripMentions,
+    pairRoomIdFromLabel: pairRoomIdFromLabel,
+    pairRoomIdOfRow: pairRoomIdOfRow,
+    stripRoutingPrefixes: stripRoutingPrefixes,
+    stageFiles: stageFiles,
+    removeStagedFile: removeStagedFile,
+    clearStagedFiles: clearStagedFiles,
+    renderStagedAttachments: renderStagedAttachments,
+    flushStagedSend: flushStagedSend,
+    buildAttachNote: buildAttachNote,
+    primaryAction: primaryAction,
     buildBoardRow: buildBoardRow,
     buildMarkdown: buildMarkdown,
     buildBackup: buildBackup,
