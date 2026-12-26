@@ -503,15 +503,15 @@
     <button type="button" class="round-btn" id="roomsClose" aria-label="방 목록 닫기">✕</button>
   </div>
   <div class="sheet-body">
-    <button type="button" class="btn-block primary" id="newRoomBtn">＋ 새 방 만들기</button>
+    <button type="button" class="btn-block primary" id="newRoomBtn">💬 공용 단톡방 (공간과 연동)</button>
     <div id="roomList" class="room-list" style="display:flex;flex-direction:column;gap:6px;"></div>
-    <button type="button" class="btn-block danger" id="clearRoomBtn">🧹 이 방 대화 지우기</button>
+    <button type="button" class="btn-block danger" id="clearRoomBtn" title="공용 기록은 지워지지 않고 이 브라우저 화면에서만 숨겨집니다">🧹 내 화면에서만 대화 숨기기</button>
     <div class="sheet-sec-title">회의록 내보내기</div>
     <button type="button" class="btn-block" id="copyBoardBtn">📋 협업 보드 행 복사 (TSV)</button>
     <button type="button" class="btn-block" id="copyMdBtn">📄 마크다운 회의록 복사</button>
     <button type="button" class="btn-block" id="backupBtn">⬇ JSON 백업</button>
     <button type="button" class="btn-block" id="restoreBtn">⬆ JSON 복원</button>
-    <p class="sheet-note">대화 기록은 이 브라우저에 저장됩니다. 메시지는 답을 받기 위해 백엔드 서버로 전송됩니다.</p>
+    <p class="sheet-note">대화는 서버 공용 기록에 저장돼 Muse 공간과 같은 방으로 연동됩니다. 공개 방이라 주소만 알면 누구나 보고 참여할 수 있어요. 숨기기는 이 브라우저 화면에만 적용됩니다.</p>
   </div>
 </aside>
 
@@ -555,6 +555,6 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <input type="file" id="importFile" accept="application/json,.json" hidden>
 
-<script src="app.js?v=3.0" defer></script>
+<script src="app.js?v=3.1" defer></script>
 </body>
 </html>
