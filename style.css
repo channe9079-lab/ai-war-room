@@ -65,6 +65,13 @@ a{ color:#2B6CB0; }
 .room-ava.results{ background:#FFF1B8; color:#7A5F00; }
 .room-ava.shared{ background:#DCEBF9; color:#2F5A82; }
 .room-ava.topic{ background:#E7F0F7; color:#3E5568; }
+/* AI 1:1 접이식 섹션 · 둘만의 방 아바타 */
+.pair-toggle{ display:flex; align-items:center; justify-content:space-between; width:100%; margin:6px 0 0; padding:8px 10px; border:0; border-radius:8px; background:transparent; color:#7A8896; font-size:11.5px; font-weight:800; letter-spacing:.02em; }
+.pair-toggle:hover{ background:#F5F7F9; }
+.pair-caret{ font-size:10px; }
+.room-ava.pair{ font-size:12.5px; gap:1px; letter-spacing:0; }
+.room-ava.pair i{ font-style:normal; font-weight:800; line-height:1; }
+
 .room-info{ flex:1; min-width:0; display:flex; flex-direction:column; gap:1px; }
 .room-top{ display:flex; align-items:baseline; gap:6px; }
 .room-name{ flex:1; min-width:0; font-size:14.5px; font-weight:800; color:#1E242B; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; letter-spacing:-.01em; }

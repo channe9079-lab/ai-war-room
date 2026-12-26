@@ -16,7 +16,7 @@
  * ============================================================ */
 
 var LS_KEY = 'ai-war-room:v1';
-var APP_VERSION = '6.3.0';
+var APP_VERSION = '6.4.0';
 var API_BASE = 'https://ai-war-room-api.vercel.app';
 
 var ORDER1 = ['jarvis', 'gemini', 'friday', 'pickle'];
@@ -53,6 +53,17 @@ var DEFAULT_MEMBERS = [
     prompt: '실제 사용자 동선, 재현 가능성, 체크리스트·검증 결과. 사용자가 실제로 겪는 순서로 재현해 보고 통과·수정 항목을 남긴다.'
   }
 ];
+
+/* 4인방 1:1 방 6개 (4C2) — 서로 둘만 이야기하는 로컬 방. 결과물·AI 회의실에는 섞이지 않는다. */
+var PAIR_ROOM_DEFS = [
+  ['pickle', 'jarvis'],
+  ['pickle', 'friday'],
+  ['pickle', 'gemini'],
+  ['jarvis', 'friday'],
+  ['jarvis', 'gemini'],
+  ['friday', 'gemini']
+];
+function pairRoomId(a, b) { return 'pair:' + a + '-' + b; }
 
 /* ============================================================
  * 5. 백엔드 연결 (ai-war-room-api)
@@ -457,7 +468,7 @@ function roomHistory(room) {
 
 var state = loadState();
 var rt = { running: false, paused: false, runId: 0, kind: null, typingMember: null, queuedNotes: [], resolvers: [], inflight: null };
-var ui = { meetingMode: false, drawer: { tab: 'links', scope: 'room' }, sideQuery: '' };
+var ui = { meetingMode: false, drawer: { tab: 'links', scope: 'room' }, sideQuery: '', pairsOpen: false };
 
 function loadState() {
   var raw = null;
@@ -508,8 +519,13 @@ function loadState() {
     messages: []
   };
   var localRooms = [];
+  var savedPairs = {};
   savedRooms.forEach(function (r) {
     if (r.id === SHARED_ROOM_ID) return;
+    if (r.pairRoom || r.pair || /^pair:/.test(String(r.id))) {
+      savedPairs[String(r.id)] = r;
+      return;
+    }
     var msgs = Array.isArray(r.messages) ? r.messages.filter(function (m) { return m && typeof m === 'object'; }) : [];
     if (!msgs.length && r.shared === true) return;
     var title = (typeof r.title === 'string' && r.title.trim()) ? r.title.trim().slice(0, 40) : '기본 회의방';
@@ -535,6 +551,26 @@ function loadState() {
     });
   });
   localRooms.sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); });
+
+  /* 1:1 방 6개 — 항상 존재(기본 이름), 저장된 대화가 있으면 유지 */
+  var pairRooms = PAIR_ROOM_DEFS.map(function (def) {
+    var id = pairRoomId(def[0], def[1]);
+    var sv = savedPairs[id];
+    var ma = null, mb = null;
+    members.forEach(function (mm) { if (mm.id === def[0]) ma = mm; if (mm.id === def[1]) mb = mm; });
+    var title = (ma ? ma.name : def[0]) + ' · ' + (mb ? mb.name : def[1]);
+    var pmsgs = (sv && Array.isArray(sv.messages)) ? sv.messages.filter(function (m) { return m && typeof m === 'object'; }) : [];
+    pmsgs.forEach(function (m) {
+      if (typeof m.time !== 'number') m.time = (sv && typeof sv.createdAt === 'number') ? sv.createdAt : now;
+      if (typeof m.id !== 'string') m.id = uid();
+    });
+    return {
+      id: id, title: title, topic: title, pair: def.slice(), pairRoom: true, shared: false,
+      createdAt: (sv && typeof sv.createdAt === 'number') ? sv.createdAt : now,
+      updatedAt: (sv && typeof sv.updatedAt === 'number') ? sv.updatedAt : now,
+      messages: pmsgs
+    };
+  });
 
   /* 📋 결과물 방 — 로컬 큐레이션: 회의실에서 찍어 둔 핀(pins) + 결과물 방에서 보낸 지시(sent) + 서버 결과 행 */
   var savedRes = (s.results && typeof s.results === 'object') ? s.results : {};
@@ -581,7 +617,7 @@ function loadState() {
     createdAt: now, updatedAt: now, messages: []
   };
 
-  var rooms = [resultsRoomObj, sharedRoom].concat(localRooms);
+  var rooms = [resultsRoomObj, sharedRoom].concat(localRooms).concat(pairRooms);
 
   /* v6 기본 시작 방은 📋 결과물. 이전 버전 저장소는 한 번 결과물로 옮겨 준다. */
   var cur = RESULTS_ROOM_ID;
@@ -636,6 +672,7 @@ function saveState() {
       rooms: state.rooms.filter(function (r) { return !r.results; }).map(function (r) {
         return {
           id: r.id, title: r.title, topic: r.topic, shared: !!r.shared,
+          pair: r.pair ? r.pair.slice() : undefined, pairRoom: !!r.pairRoom,
           createdAt: r.createdAt, updatedAt: r.updatedAt,
           messages: r.shared ? [] : (r.messages || []).map(function (m) {
             var c = {};
@@ -1177,7 +1214,7 @@ function welcomeHtml() {
   if (room.shared) {
     html += '<div class="room-intro"><b>AI 회의실</b> · AI 4인방이 이야기하고 QA · 더블체크 · 진행 상황을 주고받는 방이에요. 최종 결과는 <b>결과물</b> 방에 모여요.</div>';
   } else {
-    html += '<div class="room-intro topic"><b>' + esc(room.title || '') + '</b> 주제 방</div>';
+    html += '<div class="room-intro topic"><b>' + esc(room.title || '') + '</b> ' + (room.pairRoom ? '1:1 방' : '주제 방') + '</div>';
   }
   return html;
 }
@@ -1403,12 +1440,20 @@ var mentionState = { open: false, query: '', start: 0, end: 0, index: 0, lastQue
 function mentionCandidates(query) {
   var q = normAuthorName(query);
   var list = [];
-  state.members.forEach(function (m) {
-    if (!m.active) return;
+  var room = currentRoom();
+  var isPair = !!(room && room.pair && room.pair.length);
+  var pool = isPair
+    ? state.members.filter(function (m) { return room.pair.indexOf(m.id) !== -1 && m.active; })
+    : state.members.filter(function (m) { return m.active; });
+  pool.forEach(function (m) {
     if (q && normAuthorName(m.name).indexOf(q) === -1 && normAuthorName(m.id).indexOf(q) === -1) return;
     list.push({ id: m.id, name: m.name, label: '@' + m.name, tag: m.tag || '', color: m.color });
   });
-  if (!q || '모두'.indexOf(q) !== -1 || 'all'.indexOf(q) !== -1) {
+  if (isPair) {
+    if (!q || '둘다'.indexOf(q.replace(/\s+/g, '')) !== -1 || 'all'.indexOf(q) !== -1) {
+      list.push({ id: 'all', name: '둘 다', label: '@둘 다', tag: '둘에게', color: '#6B7A89' });
+    }
+  } else if (!q || '모두'.indexOf(q) !== -1 || 'all'.indexOf(q) !== -1) {
     list.push({ id: 'all', name: '모두', label: '@모두', tag: '전체에게', color: '#6B7A89' });
   }
   return list;
@@ -1452,7 +1497,8 @@ function updateMentionPopup() {
 }
 function selectMentionById(id) {
   var label;
-  if (id === 'all') label = '@모두 ';
+  var cr = currentRoom();
+  if (id === 'all') label = (cr && cr.pair && cr.pair.length) ? '@둘 다 ' : '@모두 ';
   else {
     var m = memberById(id);
     if (!m) return;
@@ -1644,35 +1690,67 @@ function roomAvatarHtml(r) {
   return '<span class="room-ava topic" aria-hidden="true">' + esc(initial(r.title || '톡')) + '</span>';
 }
 
+function pairAvatarHtml(r) {
+  var a = memberById(r.pair[0]) || { color: '#6B7A89', name: '?' };
+  var b = memberById(r.pair[1]) || { color: '#6B7A89', name: '?' };
+  return '<span class="room-ava pair" style="background:linear-gradient(135deg,' + hexToRgba(a.color, 0.22) + ' 0 50%,' + hexToRgba(b.color, 0.22) + ' 50% 100%)" aria-hidden="true">' +
+    '<i style="color:' + a.color + '">' + esc(initial(a.name)) + '</i><i style="color:' + b.color + '">' + esc(initial(b.name)) + '</i></span>';
+}
+
+function roomItemHtml(r) {
+  var active = r.id === state.currentRoomId ? ' active' : '';
+  var preview = lastPreviewText(r);
+  var ts = lastMessageTime(r);
+  var unread = unreadCount(r);
+  var acts = (r.results || r.shared || r.pairRoom) ? '' :
+    '<span class="room-acts">' +
+    '<button type="button" class="room-edit" aria-label="' + esc((r.title || '방') + ' 이름 바꾸기') + '" title="이름 바꾸기">✎</button>' +
+    '<button type="button" class="room-del" aria-label="' + esc((r.title || '방') + ' 삭제') + '" title="삭제">✕</button></span>';
+  return '<div class="room-item' + active + '" role="button" tabindex="0" data-room-id="' + esc(r.id) + '">' +
+    (r.pairRoom ? pairAvatarHtml(r) : roomAvatarHtml(r)) +
+    '<span class="room-info">' +
+      '<span class="room-top"><span class="room-name">' + esc(r.title || '새 채팅방') + '</span>' +
+      '<span class="room-time">' + (ts ? fmtRoomListTime(ts) : '') + '</span></span>' +
+      '<span class="room-bottom"><span class="room-sub">' + esc(clip(preview, 70)) + '</span>' +
+      (unread ? '<span class="unread-badge" aria-label="안 읽은 메시지 ' + unread + '개">' + (unread > 99 ? '99+' : unread) + '</span>' : '') +
+      '</span>' +
+    '</span>' + acts +
+    '</div>';
+}
+
 function renderRooms() {
   if (!roomListEl) return;
   var html = '';
   var sideQ = normAuthorName(ui.sideQuery || '');
-  var shown = 0;
+  var top = [], topics = [], pairs = [];
   state.rooms.forEach(function (r) {
-    var previewForFilter = lastPreviewText(r) || '';
-    if (sideQ && normAuthorName((r.title || '') + ' ' + previewForFilter).indexOf(sideQ) === -1) return;
-    shown++;
-    var active = r.id === state.currentRoomId ? ' active' : '';
-    var preview = lastPreviewText(r);
-    var ts = lastMessageTime(r);
-    var unread = unreadCount(r);
-    var acts = (r.results || r.shared) ? '' :
-      '<span class="room-acts">' +
-      '<button type="button" class="room-edit" aria-label="' + esc((r.title || '방') + ' 이름 바꾸기') + '" title="이름 바꾸기">✎</button>' +
-      '<button type="button" class="room-del" aria-label="' + esc((r.title || '방') + ' 삭제') + '" title="삭제">✕</button></span>';
-    html += '<div class="room-item' + active + '" role="button" tabindex="0" data-room-id="' + esc(r.id) + '">' +
-      roomAvatarHtml(r) +
-      '<span class="room-info">' +
-        '<span class="room-top"><span class="room-name">' + esc(r.title || '새 채팅방') + '</span>' +
-        '<span class="room-time">' + (ts ? fmtRoomListTime(ts) : '') + '</span></span>' +
-        '<span class="room-bottom"><span class="room-sub">' + esc(clip(preview, 70)) + '</span>' +
-        (unread ? '<span class="unread-badge" aria-label="안 읽은 메시지 ' + unread + '개">' + (unread > 99 ? '99+' : unread) + '</span>' : '') +
-        '</span>' +
-      '</span>' + acts +
-      '</div>';
+    if (r.results || r.shared) top.push(r);
+    else if (r.pairRoom) pairs.push(r);
+    else topics.push(r);
   });
-  if (!shown) html += '<div class="dempty">검색 결과가 없어요.</div>';
+  function matches(r) {
+    if (!sideQ) return true;
+    return normAuthorName((r.title || '') + ' ' + (lastPreviewText(r) || '')).indexOf(sideQ) !== -1;
+  }
+  var shown = 0;
+  top.concat(topics).forEach(function (r) {
+    if (!matches(r)) return;
+    shown++;
+    html += roomItemHtml(r);
+  });
+  var matchedPairs = pairs.filter(matches);
+  if (matchedPairs.length) {
+    if (sideQ) {
+      matchedPairs.forEach(function (r) { shown++; html += roomItemHtml(r); });
+    } else {
+      html += '<button type="button" class="pair-toggle" id="pairToggle" aria-expanded="' + (ui.pairsOpen ? 'true' : 'false') + '">' +
+        '<span>AI 1:1 (' + pairs.length + ')</span><span class="pair-caret">' + (ui.pairsOpen ? '▴' : '▾') + '</span></button>';
+      if (ui.pairsOpen) {
+        pairs.forEach(function (r) { html += roomItemHtml(r); });
+      }
+    }
+  }
+  if (!shown && !matchedPairs.length) html += '<div class="dempty">검색 결과가 없어요.</div>';
   roomListEl.innerHTML = html;
   if (headerClearBtnEl) headerClearBtnEl.disabled = !!currentRoom().results;
   var clearBtn = $('#clearRoomBtn');
@@ -1688,8 +1766,8 @@ function renderRooms() {
       clearBtn.title = '공용 기록은 지워지지 않고 이 브라우저 화면에서만 숨겨집니다';
     } else {
       clearBtn.disabled = !(room.messages.length > 0) && !rt.running;
-      clearBtn.textContent = '이 주제 방 대화 지우기';
-      clearBtn.title = '이 주제 방의 대화만 이 브라우저에서 지웁니다';
+      clearBtn.textContent = room.pairRoom ? '이 1:1 방 대화 지우기' : '이 주제 방 대화 지우기';
+      clearBtn.title = '이 방의 대화만 이 브라우저에서 지웁니다';
     }
   }
 }
@@ -1701,7 +1779,7 @@ function renderRooms() {
 function parseMentions(text) {
   var t = String(text || '');
   var low = t.toLowerCase();
-  var all = /@(모두|전원|all|everyone)/i.test(t);
+  var all = /@(모두|전원|all|everyone|둘\s*다)/i.test(t);
   var matched = [];
   state.members.forEach(function (m) {
     var name = String(m.name || '').toLowerCase();
@@ -1719,7 +1797,7 @@ function stripMentions(text) {
       t = t.replace(re, '');
     } catch (e) {}
   });
-  t = t.replace(/@(모두|전원|all|everyone)\s*/ig, '');
+  t = t.replace(/@(모두|전원|all|everyone|둘\s*다)\s*/ig, '');
   return t.replace(/\s{2,}/g, ' ').trim();
 }
 
@@ -1762,13 +1840,14 @@ function sendChatMessage(text) {
   var pm = parseMentions(text);
   /* 멘션이 없으면 AI를 부르지 않는다.
      공용 방은 서버 공용 기록에 남기고(공간에도 그대로 보인다), 주제별 방은 이 브라우저에만 저장한다. */
+  var isPairRoom = !!(room.pair && room.pair.length);
   if (!pm.all && !pm.matched.length) {
     if (room.shared) {
       postSharedMessage(fullText);
       return;
     }
-    /* 주제 방에서는 멘션이 없어도 방 전체(@모두)에게 묻는 것으로 본다. */
-    pm.all = true;
+    /* 1:1 방은 멘션이 없으면 그 두 멤버에게만, 주제 방은 방 전체(@모두)에게 묻는다. */
+    if (!isPairRoom) pm.all = true;
   }
   var clientId = newClientId();
   addMessage(room, { type: 'user', text: fullText, name: myName(), mine: true, clientId: clientId });
@@ -1783,6 +1862,14 @@ function sendChatMessage(text) {
   var targets = [];
   if (pm.all) {
     targets = activeIds.slice();
+  } else if (isPairRoom && !pm.matched.length) {
+    targets = room.pair.filter(function (id) { return activeIds.indexOf(id) !== -1; });
+    if (!targets.length) {
+      addMessage(room, { type: 'system', text: '이 1:1 방의 두 멤버가 모두 꺼져 있어요. 설정(⚙)에서 켜면 부를 수 있어요.' });
+      saveState(); renderStream(); scrollToBottom();
+      toast('두 멤버가 모두 꺼져 있어요.');
+      return;
+    }
   } else {
     targets = pm.matched.filter(function (id) { return activeIds.indexOf(id) !== -1; });
     if (!targets.length && pm.matched.length) {
@@ -2276,7 +2363,7 @@ function openRoomModal(mode, roomId) {
   if (!newRoomScrimEl || !input) return;
   if (roomModalMode === 'rename') {
     var r = findRoom(roomId);
-    if (!r || r.shared) return;
+    if (!r || r.shared || r.pairRoom) return;
     titleEl.textContent = '채팅방 이름 바꾸기';
     okBtn.textContent = '확인';
     input.value = r.title || '';
@@ -2356,6 +2443,7 @@ function deleteRoom(id) {
   var r = findRoom(id);
   if (!r) return;
   if (r.results) { toast('결과물 방은 삭제할 수 없어요.'); return; }
+  if (r.pairRoom) { toast('AI 1:1 방은 삭제할 수 없어요.'); return; }
   if (r.shared) { toast('AI 회의실은 삭제할 수 없어요. 대화만 화면에서 숨기려면 설정의 방 비우기를 써 주세요.'); return; }
   if (rt.running) { toast('답을 준비하고 있어요. 끝난 뒤에 삭제할 수 있어요.'); return; }
   askConfirm('채팅방을 삭제할까요?', '‘' + r.title + '’ 채팅방과 대화 기록이 이 브라우저에서 지워집니다.', '삭제').then(function (ok) {
@@ -3362,6 +3450,8 @@ function bindEvents() {
   $('#newRoomBtn').addEventListener('click', newRoom);
   $('#clearRoomBtn').addEventListener('click', resetRoom);
   roomListEl.addEventListener('click', function (e) {
+    var ptgl = e.target.closest ? e.target.closest('#pairToggle') : null;
+    if (ptgl) { ui.pairsOpen = !ui.pairsOpen; renderRooms(); return; }
     var edit = e.target.closest ? e.target.closest('.room-edit') : null;
     if (edit) {
       e.stopPropagation();
@@ -3726,7 +3816,8 @@ function init() {
     setReplyTarget: setReplyTarget,
     clearReply: clearReply,
     parseQuotedReply: parseQuotedReply,
-    jumpToQuoted: jumpToQuoted
+    jumpToQuoted: jumpToQuoted,
+    PAIR_ROOM_DEFS: PAIR_ROOM_DEFS
   };
 }
 
