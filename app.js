@@ -1,7 +1,11 @@
 'use strict';
 
 /* ============================================================
- * AI 팀 단톡방 — 백엔드 연결 · 주제별 단톡방 버전 (v4)
+ * AI 팀 단톡방 — 백엔드 연결 · 주제별 단톡방 버전 (v5)
+ *  - 작성자 판별: 서버 행은 sender뿐 아니라 name(이름)까지 보고 말풍선을 정한다.
+ *    /api/messages(POST)는 작성자와 무관하게 sender:'user'로 기록하므로
+ *    name이 자비스·Gemini·프라이데이·피클이면 그 멤버의 흰 말풍선, 병찬이면 노란 말풍선으로 그립니다.
+ *  - 공개 방·주제 방·@멘션·폴링 답·로컬 숨기기·회의 모드는 그대로 유지합니다.
  *  - 답은 https://ai-war-room-api.vercel.app 백엔드만 호출합니다.
  *  - 기본 '공용 단톡방'은 서버 공용 기록(/api/messages)을 그대로 비춥니다(Muse 공간과 연동).
  *  - 새로 만든 '주제별 단톡방'은 이 브라우저(localStorage)에 방마다 대화를 따로 저장하고,
@@ -12,7 +16,7 @@
  * ============================================================ */
 
 var LS_KEY = 'ai-war-room:v1';
-var APP_VERSION = '4.0.0';
+var APP_VERSION = '5.0.0';
 var API_BASE = 'https://ai-war-room-api.vercel.app';
 
 var ORDER1 = ['jarvis', 'gemini', 'friday', 'pickle'];
@@ -255,27 +259,86 @@ function askBackend(message, targets, history, opts) {
  * ============================================================ */
 var lastSeq = 0;
 var myClientIds = {};
+var TOPIC_HIDDEN_ROOM = '__topic__'; /* 공용 방에 섞이지 않게 숨긴 주제 방 행(이 브라우저에 그 주제 방이 없을 때) */
+var topicAnchor = null; /* { seq, roomId } — 공용 기록에서 주제 방 발화와 뒤따르는 답 구간을 알아보기 위한 표시 */
+var MEMBER_ALIASES = {
+  jarvis: ['jarvis', '자비스'],
+  gemini: ['gemini', '제미나이', '제미니'],
+  friday: ['friday', '프라이데이'],
+  pickle: ['pickle', '피클']
+};
+function normAuthorName(s) {
+  return String(s == null ? '' : s).replace(/^@+/, '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
 function newClientId() {
   var id = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
   myClientIds[id] = true;
   return id;
 }
+/* 서버 행의 작성자를 이름까지 보고 판별한다.
+   /api/messages(POST)는 누가 쓴 글이든 sender:'user'로 기록하고 이름(name)에 작성자가 들어간다.
+   (예: 공간에서 자비스가 올린 글 = sender:'user', name:'자비스' / 피클 보고 = sender:'user', name:'피클')
+   그래서 sender만 보고 user 말풍선(노란색)으로 그리면 자비스 글이 병찬 노란 말풍선으로 보인다. */
+function resolveMemberByName(name) {
+  var n = normAuthorName(name);
+  if (!n) return null;
+  for (var i = 0; i < state.members.length; i++) {
+    var m = state.members[i];
+    if (normAuthorName(m.name) === n || normAuthorName(m.id) === n) return m;
+  }
+  for (var j = 0; j < DEFAULT_MEMBERS.length; j++) {
+    var d = DEFAULT_MEMBERS[j];
+    var aliases = [d.id, d.name].concat(MEMBER_ALIASES[d.id] || []);
+    for (var k = 0; k < aliases.length; k++) {
+      if (normAuthorName(aliases[k]) === n) return memberById(d.id) || { id: d.id, name: d.name, tag: d.tag, color: d.color };
+    }
+  }
+  return null;
+}
+function rowAuthor(row) {
+  if (row.sender === 'user') {
+    var byName = resolveMemberByName(row.name);
+    if (byName) return { kind: 'member', member: byName, viaUserName: true };
+    return { kind: 'user' };
+  }
+  var m = memberById(row.sender) || resolveMemberByName(row.sender) || resolveMemberByName(row.name);
+  if (m) return { kind: 'member', member: m, viaUserName: false };
+  return { kind: 'member', member: { id: row.sender || 'guest', name: row.name || row.sender || '멤버', tag: '', color: '#6B7A89' }, viaUserName: false };
+}
+function topicPrefixTitle(text) {
+  var m = /^\s*\[단톡방 주제:\s*([^\]]*)\]\s*/.exec(String(text || ''));
+  return m ? m[1].trim() : '';
+}
+function findTopicRoomIdByTitle(title) {
+  var t = normAuthorName(title);
+  if (!t) return '';
+  for (var i = 0; i < state.rooms.length; i++) {
+    var r = state.rooms[i];
+    if (r.shared) continue;
+    if (normAuthorName(r.title || r.topic || '') === t) return r.id;
+  }
+  return '';
+}
 function serverRowToMessage(row) {
   var time = row.created_at ? Date.parse(row.created_at) : Date.now();
   if (!time || isNaN(time)) time = Date.now();
-  if (row.sender === 'user') {
+  var author = rowAuthor(row);
+  if (author.kind === 'user') {
+    var shownName = row.name || '병찬';
+    var mine = !!(row.client_id && myClientIds[row.client_id]);
+    if (!mine && normAuthorName(shownName) === normAuthorName(myName())) mine = true;
     return {
-      type: 'user', text: row.text || '', name: row.name || '병찬',
+      type: 'user', text: row.text || '', name: shownName,
       seq: row.seq, serverId: row.id, clientId: row.client_id || undefined,
-      mine: !!(row.client_id && myClientIds[row.client_id]), time: time
+      mine: mine, time: time
     };
   }
-  var member = memberById(row.sender) || { id: row.sender, name: row.name || row.sender, tag: '', color: '#6B7A89' };
+  var member = author.member;
   var pending = row.status === 'pending';
   var offline = row.status === 'not_connected';
   return {
-    type: 'speech', memberId: member.id, name: row.name || member.name,
-    tag: member.tag, color: member.color,
+    type: 'speech', memberId: member.id, name: member.name || row.name || row.sender,
+    tag: member.tag || '', color: member.color || '#6B7A89',
     text: pending ? '답을 기다리고 있어요… 몇 분 걸릴 수 있어요.' : (row.text || ''),
     source: offline ? 'offline' : 'api', chat: true,
     seq: row.seq, serverId: row.id, clientId: row.client_id || undefined,
@@ -285,7 +348,7 @@ function serverRowToMessage(row) {
 }
 /* 서버 행들을 지정한 방에 seq 기준으로 병합한다. pending 행은 같은 seq를 교체하고,
    낙관적 말풍선은 client_id가 같은 서버 행으로 교체해 중복을 막는다.
-   - room.shared : 공용 방. 주제별 방에 매핑된 seq(topicRowSeqs)는 섞이지 않게 건넌다.
+   - room.shared : 공용 방. 주제별 방에 매핑된 seq(topicRowSeqs)와 주제 접두어가 붙은 행(과 그 답)은 섞이지 않게 건넌다.
    - 그 외(주제별 방) : 이 방의 서버 행 seq 를 topicRowSeqs 에 등록해 공용 방에 안 보이게 한다. */
 function mergeServerMessages(rows, room) {
   if (!Array.isArray(rows) || !rows.length) return false;
@@ -293,21 +356,49 @@ function mergeServerMessages(rows, room) {
   if (!Array.isArray(room.messages)) room.messages = [];
   if (!state.topicRowSeqs) state.topicRowSeqs = {};
   var changed = false;
-  rows.forEach(function (row) {
+  var ordered = rows.slice().sort(function (a, b) { return ((a && a.seq) || 0) - ((b && b.seq) || 0); });
+  ordered.forEach(function (row) {
     if (!row || typeof row.seq !== 'number') return;
     if (row.seq > lastSeq) lastSeq = row.seq;
     var key = String(row.seq);
+    var author = rowAuthor(row);
+    var isTopicUserRow = false;
+    var topicRoomId = '';
+    if (author.kind === 'user') {
+      var pt = topicPrefixTitle(row.text);
+      if (pt) {
+        isTopicUserRow = true;
+        topicRoomId = findTopicRoomIdByTitle(pt) || TOPIC_HIDDEN_ROOM;
+        topicAnchor = { seq: row.seq, roomId: topicRoomId };
+      } else {
+        topicAnchor = null; /* 공용 대화의 사용자 발화 이후 */
+      }
+    } else if (author.viaUserName) {
+      topicAnchor = null; /* 공간 등에서 이름으로 올린 멤버 발화(공용 대화) 이후 */
+    }
     var mapped = state.topicRowSeqs[key];
     if (room.shared) {
       if (mapped) return; /* 주제별 방에서 생긴 서버 행은 공용 방에 섞지 않는다 */
+      if (isTopicUserRow) {
+        state.topicRowSeqs[key] = topicRoomId;
+        changed = true; /* 이 브라우저에 그 주제 방이 있으면 그 방 소유로, 없으면 숨김 처리 */
+        return;
+      }
+      /* 주제 방 질문 뒤에 이어지는 멤버 답(같은 묶음)도 공용 방에 넣지 않는다. */
+      if (topicAnchor && author.kind === 'member' && !author.viaUserName && row.seq > topicAnchor.seq) {
+        state.topicRowSeqs[key] = topicAnchor.roomId || TOPIC_HIDDEN_ROOM;
+        changed = true;
+        return;
+      }
       if (row.seq <= (state.clearedBeforeSeq || 0)) return; /* 내 화면에서 숨긴 구간 */
     } else {
-      if (mapped && mapped !== room.id) return;
-      if (!mapped) { state.topicRowSeqs[key] = room.id; changed = true; }
+      if (mapped && mapped !== room.id && mapped !== TOPIC_HIDDEN_ROOM) return;
+      if (mapped !== room.id) { state.topicRowSeqs[key] = room.id; changed = true; }
+      if (isTopicUserRow) topicAnchor = { seq: row.seq, roomId: room.id };
     }
     var msg = serverRowToMessage(row);
-    /* 주제별 방의 서버 기록에는 앞에 붙인 주제 맥락이 들어 있으니 화면 말풍선에는 알맹이만 보여준다. */
-    if (!room.shared && row.sender === 'user') msg.text = stripTopicPrefix(msg.text);
+    /* 서버 기록에는 주제 맥락 앞문장이 붙어 있으니 말풍선에는 알맹이만 보여준다. */
+    if (msg.type === 'user') msg.text = stripTopicPrefix(msg.text);
     var idx = -1;
     for (var i = 0; i < room.messages.length; i++) {
       var m = room.messages[i];
@@ -316,8 +407,8 @@ function mergeServerMessages(rows, room) {
     if (idx !== -1) {
       var prev = room.messages[idx];
       /* 답을 기다리던 pending 행이 실제 답(sent)으로 바뀌는 순간 = 멤버가 방금 활동한 증거 */
-      if (row.sender !== 'user' && row.status === 'sent' && prev && prev.pendingQuestionId && !msg.pendingQuestionId) {
-        noteActivity(row.sender, Date.now());
+      if (msg.type === 'speech' && row.status === 'sent' && prev && prev.pendingQuestionId && !msg.pendingQuestionId) {
+        noteActivity(msg.memberId, Date.now());
       }
       msg.id = prev.id;
       if (JSON.stringify(prev) !== JSON.stringify(msg)) { changed = true; room.messages[idx] = msg; }
@@ -325,7 +416,7 @@ function mergeServerMessages(rows, room) {
       msg.id = uid();
       room.messages.push(msg);
       changed = true;
-      if (row.sender !== 'user' && row.status === 'sent' && msg.time) noteActivity(row.sender, msg.time);
+      if (msg.type === 'speech' && row.status === 'sent' && msg.time) noteActivity(msg.memberId, msg.time);
     }
   });
   room.messages.sort(function (a, b) {
@@ -337,17 +428,21 @@ function mergeServerMessages(rows, room) {
   return changed;
 }
 var sharedFetchBusy = false;
+var sharedLastSeq = 0;
 function fetchSharedMessages(initial) {
   if (sharedFetchBusy) return Promise.resolve(false);
   sharedFetchBusy = true;
-  var after = initial ? 0 : lastSeq;
+  var after = initial ? 0 : sharedLastSeq;
   return fetch(API_BASE + '/api/messages?after=' + after).then(function (res) {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     return res.json();
   }).then(function (data) {
     var nearBottom = !streamEl || (streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight < 240);
-    var changed = mergeServerMessages(data && data.messages, sharedRoom());
+    var rows = (data && data.messages) || [];
+    rows.forEach(function (r) { if (r && typeof r.seq === 'number' && r.seq > sharedLastSeq) sharedLastSeq = r.seq; });
+    var changed = mergeServerMessages(rows, sharedRoom());
     if (changed) {
+      saveState();
       renderStream(); renderRooms(); renderHeader();
       if (initial || nearBottom) scrollToBottom();
     }
@@ -369,7 +464,7 @@ function postSharedMessage(text) {
   }).then(function (res) {
     return res.json().catch(function () { return {}; }).then(function (data) {
       if (!res.ok) throw new Error((data && data.error) || ('백엔드 HTTP ' + res.status));
-      if (data && data.message) mergeServerMessages([data.message]);
+      if (data && data.message) mergeServerMessages([data.message], room);
       renderStream(); renderRooms(); scrollToBottom();
       return data;
     });
@@ -652,6 +747,43 @@ function oneLine(s) {
   return String(s == null ? '' : s).replace(/[\t\r\n]+/g, ' ').replace(/ {2,}/g, ' ').trim();
 }
 
+/* AI 답변의 가벼운 마크다운을 안전하게(전부 esc 후 우리 태그만) 그린다. */
+function trimUrlTail(u) {
+  var trail = '';
+  for (;;) {
+    var m = /&(quot|#39|gt|lt);$/.exec(u);
+    if (m) { trail = m[0] + trail; u = u.slice(0, -m[0].length); continue; }
+    if (/[.,;:!?)\]]$/.test(u)) { trail = u.slice(-1) + trail; u = u.slice(0, -1); continue; }
+    break;
+  }
+  return [u, trail];
+}
+function mdInline(raw) {
+  var out = '';
+  var parts = String(raw == null ? '' : raw).split(/(`[^`\n]+`)/g);
+  parts.forEach(function (part) {
+    if (/^`[^`\n]+`$/.test(part)) { out += '<code>' + esc(part.slice(1, -1)) + '</code>'; return; }
+    var s = esc(part).replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/https?:\/\/[^\s<>"']+/g, function (u) {
+      var t = trimUrlTail(u);
+      if (!t[0]) return t[1];
+      return '<a href="' + t[0] + '" target="_blank" rel="noopener noreferrer">' + t[0] + '</a>' + t[1];
+    });
+    out += s;
+  });
+  return out;
+}
+function renderRichText(text) {
+  return String(text == null ? '' : text).split('\n').map(function (line) {
+    var h = /^\s{0,3}#{1,6}\s+(.*)$/.exec(line);
+    if (h) return '<strong class="md-h">' + mdInline(h[1]) + '</strong>';
+    if (/^\s{0,3}(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) return '<span class="md-hr" aria-hidden="true"></span>';
+    var q = /^\s{0,3}>\s?(.*)$/.exec(line);
+    if (q) return '<span class="md-q">' + mdInline(q[1]) + '</span>';
+    return mdInline(line);
+  }).join('\n');
+}
+
 function pad2(n) { return (n < 10 ? '0' : '') + n; }
 
 function fmtDateTime(ts) {
@@ -888,14 +1020,16 @@ function speechHtml(m) {
     '<div class="msg-body">' +
     '<div class="msg-head"><span class="msg-name">' + esc(m.name) + '</span><span class="' + labelCls + '">' + label + '</span>' +
     (m.tag ? '<span class="msg-tag">' + esc(m.tag) + '</span>' : '') + '</div>' +
-    '<div class="bubble-row"><div class="bubble ai-bubble">' + esc(m.text) + '</div><span class="msg-time">' + fmtKoreanTime(m.time) + '</span></div>' +
+    '<div class="bubble-row"><div class="bubble ai-bubble">' + renderRichText(m.text) + '</div><span class="msg-time">' + fmtKoreanTime(m.time) + '</span></div>' +
     '</div></div>';
 }
 
 function userMessageHtml(m) {
-  var nameHtml = (m.name && !m.mine)
-    ? '<div class="msg-head" style="justify-content:flex-end"><span class="msg-name">' + esc(m.name) + '</span></div>' : '';
-  return '<div class="msg me"><div class="msg-body">' + nameHtml + '<div class="bubble-row">' +
+  var label = m.name || '병찬';
+  return '<div class="msg me" data-member="user">' +
+    '<div class="msg-body">' +
+    '<div class="msg-head me-head"><span class="msg-name user-name">' + esc(label) + '</span>' + (m.mine ? '<span class="me-tag">나</span>' : '') + '</div>' +
+    '<div class="bubble-row">' +
     '<span class="msg-time">' + fmtKoreanTime(m.time) + '</span>' +
     '<div class="bubble me-bubble">' + esc(m.text) + '</div></div></div></div>';
 }
@@ -1041,8 +1175,8 @@ function renderComposerArea() {
     sendBtnEl.classList.remove('off');
   } else {
     composerInput.placeholder = currentRoom().shared
-      ? '메시지를 입력하세요 — @로 친구를 부를 수 있어요'
-      : '‘' + roomTitleShort + '’ 주제로 메시지 입력 — @로 부르기';
+      ? '메시지를 입력하세요 (@로 부르기)'
+      : '‘' + clip(roomTitleShort, 14) + '’ 주제로 메시지 입력';
     composerHintEl.textContent = '@자비스 · @Gemini · @프라이데이 · @피클 또는 @모두 를 붙여 보내 보세요 · Enter 전송';
     sendBtnEl.classList.remove('off');
   }
@@ -1214,7 +1348,7 @@ function sendChatMessage(text) {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ name: myName(), text: text, clientId: clientId })
         }).then(function (res) { return res.json().catch(function () { return {}; }); })
-          .then(function (data) { if (data && data.message) { mergeServerMessages([data.message], sharedRoom()); renderStream(); } })
+          .then(function (data) { if (data && data.message) { mergeServerMessages([data.message], room); renderStream(); } })
           .catch(function () {});
       }
       return;
