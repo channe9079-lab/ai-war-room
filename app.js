@@ -2838,9 +2838,10 @@ function findAttachments(text) {
   var out = [];
   var used = {};
   var idx = text.indexOf('📎');
+  var clipLen = '📎'.length; /* 서로게이트 페어 2코드 단위 */
   while (idx !== -1) {
-    var nextIdx = text.indexOf('📎', idx + 1);
-    var chunk = text.slice(idx + 1, nextIdx === -1 ? text.length : nextIdx);
+    var nextIdx = text.indexOf('📎', idx + clipLen);
+    var chunk = text.slice(idx + clipLen, nextIdx === -1 ? text.length : nextIdx);
     var chunkUrls = uniqueUrls(chunk);
     if (chunkUrls.length) {
       var u = chunkUrls[0];
