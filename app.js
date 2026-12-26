@@ -306,6 +306,8 @@ function mergeServerMessages(rows, room) {
       if (!mapped) { state.topicRowSeqs[key] = room.id; changed = true; }
     }
     var msg = serverRowToMessage(row);
+    /* 주제별 방의 서버 기록에는 앞에 붙인 주제 맥락이 들어 있으니 화면 말풍선에는 알맹이만 보여준다. */
+    if (!room.shared && row.sender === 'user') msg.text = stripTopicPrefix(msg.text);
     var idx = -1;
     for (var i = 0; i < room.messages.length; i++) {
       var m = room.messages[i];
@@ -866,7 +868,7 @@ function welcomeHtml() {
   var html = '<div class="date-pill">' + fmtDateKorean(room.createdAt) + '</div>';
   state.members.forEach(function (m) {
     if (!m.active) return;
-    html += speechHtml({ memberId: m.id, name: m.name, tag: m.tag, color: m.color, text: welcomeText(m), source: (backendReachable && backendConfigured(m.id)) ? 'api' : 'offline', time: room.createdAt });
+    html += speechHtml({ memberId: m.id, name: m.name, tag: m.tag, color: m.color, text: welcomeText(m), source: (backendReachable && backendConfigured(m.id)) ? 'api' : 'offline', time: room.createdAt, welcome: true });
   });
   if (room.shared) {
     html += '<div class="room-intro"><b>공용 단톡방</b> · Muse 공간과 같은 서버 공용 기록을 함께 보고 있어요. 새 주제로 이야기하려면 위의 <b>＋ 새 단톡방</b>을 눌러 주세요.</div>';
@@ -879,8 +881,8 @@ function welcomeHtml() {
 function speechHtml(m) {
   var color = m.color || '#6B7A89';
   var isApi = m.source === 'api';
-  var label = m.pendingQuestionId ? '답 대기 중' : (isApi ? '응답' : '연결 전');
-  var labelCls = isApi ? 'lbl' : 'lbl demo';
+  var label = m.welcome ? '안내' : (m.pendingQuestionId ? '답 대기 중' : (isApi ? '응답' : '연결 전'));
+  var labelCls = (isApi || m.welcome) ? 'lbl' : 'lbl demo';
   return '<div class="msg ai" data-member="' + esc(m.memberId) + '">' +
     '<div class="avatar-sq" style="background:' + hexToRgba(color, 0.16) + ';color:' + color + ';border-color:' + hexToRgba(color, 0.42) + '">' + esc(initial(m.name)) + '</div>' +
     '<div class="msg-body">' +
@@ -1166,6 +1168,9 @@ function roomTopicPrefix(room) {
   if (!room || room.shared) return '';
   var t = oneLine(room.title || room.topic || '').slice(0, 60);
   return t ? '[단톡방 주제: ' + t + ']' : '';
+}
+function stripTopicPrefix(text) {
+  return String(text == null ? '' : text).replace(/^\[단톡방 주제: [^\]]*\]\s*/, '');
 }
 
 function sendChatMessage(text) {
