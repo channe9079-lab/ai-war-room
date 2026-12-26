@@ -1123,8 +1123,8 @@ var RESULT_NOISE_RE = /(연동\s*테스트|테스트예요|테스트야|테스�
 function isResultServerRow(row) {
   if (!row || typeof row !== 'object') return false;
   if (row.status === 'pending') return false;
-  /* v7.2: 예약 방 '결과물'/'results' 로 명시된 서버 행은 결과물 방 행이다(주제 방을 새로 만들지 않는다). */
-  var reserved = reservedRoomKind(row.room);
+  /* v7.2: 예약 방 '결과물'/'results' 로 명시된 서버 행(room 필드 또는 [단톡방 주제: 결과물] 접두어)은 결과물 방 행이다(주제 방을 새로 만들지 않는다). */
+  var reserved = reservedRoomKind(explicitRoomLabel(row));
   if (reserved === 'results') {
     if (rowAuthor(row).kind !== 'member') return false;
     return !!String(row.text == null ? '' : row.text).trim();
