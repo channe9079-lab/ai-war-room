@@ -1,7 +1,7 @@
 'use strict';
 
 /* ============================================================
- * AI 팀 단톡방 — 카카오톡 UX · 결과물 방 · AI 회의실 버전 (v6 · 이름 호출 대상 자동 인식 v6.7 · 1:1 방 기록 연동·첨부 걸어 보내기 v6.8 · 기본 호출 팀장 자비스 단독 v6.9 · AI 주제 방 행 라우팅·파일 카드 v7.0)
+ * AI 팀 단톡방 — 카카오톡 UX · 결과물 방 · AI 회의실 버전 (v6 · 이름 호출 대상 자동 인식 v6.7 · 1:1 방 기록 연동·첨부 걸어 보내기 v6.8 · 기본 호출 팀장 자비스 단독 v6.9 · AI 주제 방 행 라우팅·파일 카드 v7.0 · 설정에 현재 버전 표시 v7.1)
  *  - 방 3종: 📋 결과물(id results, 기본 시작 방) / 💬 AI 회의실(id shared) / ＋ 새 단톡방(주제 방)
  *    · 결과물 : 병찬 님이 결과물 방에서 보낸 지시(+그 직접 답) · 서버 공용 기록에서 결과 태그/완료 보고를
  *      만족하는 최종 결과만 · 회의실에서 '결과물로 보내기'로 이 브라우저에 찍어 둔 핀(pin)
@@ -16,7 +16,7 @@
  * ============================================================ */
 
 var LS_KEY = 'ai-war-room:v1';
-var APP_VERSION = '7.0.0';
+var APP_VERSION = '7.1.0';
 var API_BASE = 'https://ai-war-room-api.vercel.app';
 
 var ORDER1 = ['jarvis', 'gemini', 'friday', 'pickle'];
@@ -3848,6 +3848,8 @@ function renderSettings() {
     }).join('  /  ') + ' — 접속 표시는 실제 응답 중이거나 최근 10분 안에 활동이 확인된 멤버에게만 켜집니다. 키는 서버에만 있어 이 화면에 입력할 것이 없습니다.';
   }
   renderMemberEditor();
+  var ver = $('#settingsVersion');
+  if (ver) ver.textContent = '현재 버전 v' + APP_VERSION;
 }
 
 function refreshMemberUI(id) {

@@ -433,6 +433,7 @@ a{ color:#2B6CB0; }
 .btn.danger{ color:#C0292E; border-color:#F1C4C6; background:#FFF5F5; }
 .set-note{ margin:0; font-size:11px; color:#7A8A9A; line-height:1.6; }
 .set-note a{ color:#2B6CB0; }
+.set-version{ margin:2px 0 0; padding:8px 0 2px; text-align:center; font-size:11px; font-weight:600; color:#9AA7B4; letter-spacing:.02em; user-select:none; }
 .member-editor{ display:flex; flex-direction:column; gap:9px; }
 .m-card{ border:1px solid #E1E8EF; border-radius:13px; padding:10px 11px; background:#fff; display:flex; flex-direction:column; gap:7px; }
 .m-card.inactive{ opacity:.62; }
