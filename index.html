@@ -423,7 +423,8 @@
     .app-header{ padding:7px 12px 8px; gap:6px; }
     .room-heading{ font-size:17px; }
     .member-count{ font-size:13.5px; }
-    .status-line{ gap:8px; font-size:10.5px; }
+    .status-line{ gap:8px; font-size:10.5px; overflow-x:auto; scrollbar-width:none; -webkit-overflow-scrolling:touch; }
+    .status-line::-webkit-scrollbar{ display:none; }
     .stack-ava{ width:24px; height:24px; font-size:10px; margin-left:-7px; }
     .round-btn{ width:34px; height:34px; font-size:15px; }
     .playground-wrap{ padding:8px 10px 0; }
@@ -589,6 +590,6 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <input type="file" id="importFile" accept="application/json,.json" hidden>
 
-<script src="app.js?v=4.1" defer></script>
+<script src="app.js?v=4.2" defer></script>
 </body>
 </html>
