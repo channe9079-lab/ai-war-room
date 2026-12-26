@@ -2848,19 +2848,26 @@ function mimeFromName(name) {
   };
   return map[e] || 'application/octet-stream';
 }
-/* 메시지 글에서 첨부(📎 파일명 + URL, 또는 이미지/파일 확장자 URL)를 찾는다. */
+/* 메시지 글에서 첨부(📎 파일명 (크기) URL · 📎 파일명 + URL · 이미지/파일 확장자 URL)를 찾는다. */
 function findAttachments(text) {
   text = String(text == null ? '' : text);
   var out = [];
   var used = {};
-  var re = /📎\s*([^\n]+?)\s*\+\s*(https?:\/\/[^\s<>"']+)/g;
-  var m;
-  while ((m = re.exec(text))) {
-    var u0 = trimUrlTail(m[2])[0];
-    if (!u0 || used[u0]) continue;
-    used[u0] = 1;
-    var nm = m[1].trim();
-    out.push({ raw: m[0], name: nm || fileNameFromUrl(u0), url: u0, isImage: IMG_EXT_RE.test(nm) || IMG_EXT_RE.test(u0) });
+  var idx = text.indexOf('📎');
+  while (idx !== -1) {
+    var nextIdx = text.indexOf('📎', idx + 1);
+    var chunk = text.slice(idx + 1, nextIdx === -1 ? text.length : nextIdx);
+    var chunkUrls = uniqueUrls(chunk);
+    if (chunkUrls.length) {
+      var u = chunkUrls[0];
+      if (!used[u]) {
+        used[u] = 1;
+        var head = chunk.slice(0, chunk.indexOf(u));
+        var nm = head.split('\n')[0].replace(/\+\s*$/, '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+        out.push({ raw: u, name: nm || fileNameFromUrl(u), url: u, isImage: IMG_EXT_RE.test(nm) || IMG_EXT_RE.test(u) });
+      }
+    }
+    idx = nextIdx;
   }
   uniqueUrls(text).forEach(function (u) {
     if (used[u]) return;
@@ -2900,8 +2907,13 @@ function renderBubbleContent(m) {
   var atts = findAttachments(text);
   if (!atts.length) return m.type === 'user' ? esc(text) : renderRichText(text);
   var rest = text;
-  atts.forEach(function (a) { if (a.raw) rest = rest.split(a.raw).join(' '); });
-  rest = rest.replace(/📎/g, ' ').replace(/\s+/g, ' ').trim();
+  atts.forEach(function (a) {
+    rest = rest.split(a.url).join(' ');
+    if (a.raw && a.raw !== a.url) rest = rest.split(a.raw).join(' ');
+    if (a.name) rest = rest.split(a.name).join(' ');
+  });
+  rest = rest.replace(/📎/g, ' ').replace(/\([0-9.,]+\s*(B|KB|MB|GB)\)/gi, ' ').replace(/\s*\+\s*/g, ' ').replace(/\s+/g, ' ').trim();
+  if (/^📎/.test(text.trim())) rest = ''; /* 📎 첨부가 주인공인 글은 파일 카드만 보여준다 */
   var html = '';
   atts.forEach(function (a) { html += attachmentHtml(a); });
   if (rest) html += '<div class="att-text">' + (m.type === 'user' ? esc(rest) : renderRichText(rest)) + '</div>';
