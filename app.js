@@ -1,7 +1,7 @@
 'use strict';
 
 /* ============================================================
- * AI 팀 단톡방 — 카카오톡 UX · 결과물 방 · AI 회의실 버전 (v6 · 이름 호출 대상 자동 인식 v6.7 · 1:1 방 기록 연동·첨부 걸어 보내기 v6.8 · 기본 호출 팀장 자비스 단독 v6.9 · AI 주제 방 행 라우팅·파일 카드 v7.0 · 설정에 현재 버전 표시 v7.1)
+ * AI 팀 단톡방 — 카카오톡 UX · 결과물 방 · AI 회의실 버전 (v6 · 이름 호출 대상 자동 인식 v6.7 · 1:1 방 기록 연동·첨부 걸어 보내기 v6.8 · 기본 호출 팀장 자비스 단독 v6.9 · AI 주제 방 행 라우팅·파일 카드 v7.0 · 설정에 현재 버전 표시 v7.1 · 서버 room·question_id 우선 라우팅·깨진 파일명 표시 v7.2)
  *  - 방 3종: 📋 결과물(id results, 기본 시작 방) / 💬 AI 회의실(id shared) / ＋ 새 단톡방(주제 방)
  *    · 결과물 : 병찬 님이 결과물 방에서 보낸 지시(+그 직접 답) · 서버 공용 기록에서 결과 태그/완료 보고를
  *      만족하는 최종 결과만 · 회의실에서 '결과물로 보내기'로 이 브라우저에 찍어 둔 핀(pin)
@@ -16,7 +16,7 @@
  * ============================================================ */
 
 var LS_KEY = 'ai-war-room:v1';
-var APP_VERSION = '7.1.0';
+var APP_VERSION = '7.2.0';
 var API_BASE = 'https://ai-war-room-api.vercel.app';
 
 var ORDER1 = ['jarvis', 'gemini', 'friday', 'pickle'];
@@ -303,6 +303,11 @@ function pairRoomIdFromLabel(label) {
   if (!s) return '';
   var parts = s.split(/\s*[·・•∙,/|&]\s*/).filter(Boolean);
   if (parts.length < 2) parts = s.split(/\s+/).filter(Boolean);
+  /* v7.2: 'jarvis-friday' 처럼 멤버 id 를 '-' 로 이은 표기도 같은 1:1 방으로 묶는다. */
+  if (parts.length < 2) {
+    var hy = s.split(/\s*-\s*/).filter(Boolean);
+    if (hy.length === 2 && resolveMemberByName(hy[0]) && resolveMemberByName(hy[1])) parts = hy;
+  }
   var ids = [];
   for (var i = 0; i < parts.length; i++) {
     var m = resolveMemberByName(parts[i]);
@@ -381,12 +386,106 @@ function forgetDeletedTopicTitle(title) {
 function ensureTopicRoomForTitle(title) {
   var clean = normTopicTitle(title).slice(0, 40);
   if (!clean) return { id: '', created: false };
+  /* v7.2: 예약 방 이름(AI 회의실/shared · 결과물/results)으로는 주제 방을 새로 만들지 않는다. */
+  var rk = reservedRoomKind(clean);
+  if (rk) return { id: rk === 'shared' ? SHARED_ROOM_ID : RESULTS_ROOM_ID, created: false };
   var existing = findTopicRoomIdByTitle(clean);
   if (existing) return { id: existing, created: false };
   if (isTopicTitleDeleted(clean)) return { id: '', created: false };
   var room = { id: uid(), title: clean, topic: clean, shared: false, createdAt: Date.now(), updatedAt: Date.now(), messages: [] };
   state.rooms.splice(2, 0, room); /* [결과물, AI 회의실] 뒤 · 기존 주제 방보다 위(새로 발견된 주제 방이 위로) */
   return { id: room.id, created: true };
+}
+/* ---------- v7.2: 서버 room · question_id 필드 최우선 라우팅 ----------
+   자비스 팀장이 백엔드 /api/messages 행에 room(방 제목) · question_id(질문 UUID)를 내려준다.
+   우선순위: ① row.room → ② row.question_id 로 부모 질문 행의 room 상속 → ③ 본문 접두어 → ④ 기존 anchor.
+   - 예약 방 이름(AI 회의실/shared · 결과물/results)은 새 주제 방을 만들지 않고 원래 방으로 매칭한다. */
+function reservedRoomKind(label) {
+  var k = normAuthorName(label).replace(/\s+/g, '');
+  if (!k) return '';
+  if (k === 'shared' || k === 'sharedroom' || k === 'ai회의실' || k === '회의실') return 'shared';
+  if (k === 'results' || k === 'result' || k === '결과물' || k === '결과물방') return 'results';
+  return '';
+}
+/* 이 행 자체가 말해 주는 방 라벨(room 필드 → [1:1 방: …] → [단톡방 주제: …]). 없으면 ''. */
+function explicitRoomLabel(row) {
+  if (!row) return '';
+  var rm = normTopicTitle(row.room);
+  if (rm) return rm;
+  var t = oneOnOnePrefixOf(row.text) || topicPrefixTitle(row.text);
+  return t ? normTopicTitle(t) : '';
+}
+/* 방 라벨을 실제 목적지로 해석한다.
+   { type:'pair', id } | { type:'topic', id, created } | { type:'hidden' } | { type:'shared' } | { type:'results' } | null */
+function resolveRoomDestination(label) {
+  var clean = normTopicTitle(label);
+  if (!clean) return null;
+  var pairId = pairRoomIdFromLabel(clean);
+  if (pairId) return { type: 'pair', id: pairId, label: clean };
+  var rk = reservedRoomKind(clean);
+  if (rk === 'shared') return { type: 'shared', label: clean };
+  if (rk === 'results') return { type: 'results', label: clean };
+  var ensured = ensureTopicRoomForTitle(clean);
+  if (!ensured.id || ensured.id === SHARED_ROOM_ID || ensured.id === RESULTS_ROOM_ID) return { type: 'hidden', label: clean };
+  return { type: 'topic', id: ensured.id, label: clean, created: !!ensured.created };
+}
+function roomRouteLabel(room) {
+  if (!room) return '';
+  if (room.shared) return SHARED_ROOM_TITLE;
+  if (room.results) return RESULTS_ROOM_TITLE;
+  return normTopicTitle(room.title || room.topic || '');
+}
+/* v7.2: question_id → 부모 질문이 있던 방 라벨을 이 기기에 저장(다음 폴링에서 question_id만 와도 방을 찾게). */
+function rememberQuestionRoom(qid, label) {
+  if (!qid || !label) return;
+  var clean = normTopicTitle(label).slice(0, 40);
+  if (!clean) return;
+  if (!state.qidRooms || typeof state.qidRooms !== 'object') state.qidRooms = {};
+  var key = String(qid);
+  if (state.qidRooms[key] === clean) return;
+  state.qidRooms[key] = clean;
+  var keys = Object.keys(state.qidRooms);
+  if (keys.length > 300) {
+    keys.slice(0, keys.length - 300).forEach(function (k) { delete state.qidRooms[k]; });
+  }
+}
+/* question_id → 방 라벨 찾기용 표를 만든다.
+   - 이 기기에 저장된 state.qidRooms
+   - 지금까지 받은 서버 행(기존 저장된 부모 질문 행 포함): row.id → row.room
+   - 이번 배치: 질문 행 다음에 오는 question_id 행은 그 질문 배치의 방을 상속 */
+function buildQuestionRoomContext(rows) {
+  var idToLabel = {};
+  var qidToLabel = {};
+  if (state && state.qidRooms && typeof state.qidRooms === 'object') {
+    Object.keys(state.qidRooms).forEach(function (q) {
+      var lab = normTopicTitle(state.qidRooms[q]);
+      if (lab) qidToLabel[q] = lab;
+    });
+  }
+  Object.keys(allServerRows).forEach(function (k) {
+    var r = allServerRows[k];
+    if (!r || !r.id) return;
+    var lab = explicitRoomLabel(r);
+    if (lab) idToLabel[r.id] = lab;
+  });
+  var list = (rows || []).filter(function (r) { return r && typeof r === 'object'; })
+    .slice().sort(function (a, b) { return ((a && a.seq) || 0) - ((b && b.seq) || 0); });
+  list.forEach(function (r) {
+    if (!r.id) return;
+    var lab = explicitRoomLabel(r);
+    if (lab) idToLabel[r.id] = lab;
+  });
+  var lastQuestionLabel = null;
+  list.forEach(function (r) {
+    var author = rowAuthor(r);
+    if (author.kind === 'user') lastQuestionLabel = explicitRoomLabel(r) || null;
+    if (!r.question_id) return;
+    var qid = String(r.question_id);
+    if (qidToLabel[qid]) return;
+    if (idToLabel[qid]) qidToLabel[qid] = idToLabel[qid];
+    else if (lastQuestionLabel) qidToLabel[qid] = lastQuestionLabel;
+  });
+  return { idToLabel: idToLabel, qidToLabel: qidToLabel };
 }
 /* 이 서버 행이 어느 1:1 방의 기록인지: row.room 필드 · [1:1 방: …] · [단톡방 주제: …](1:1 방 이름) */
 function pairRoomIdOfRow(row) {
@@ -448,8 +547,10 @@ function mergeServerMessages(rows, room) {
   room = room || currentRoom();
   if (!Array.isArray(room.messages)) room.messages = [];
   if (!state.topicRowSeqs) state.topicRowSeqs = {};
+  if (!state.qidRooms || typeof state.qidRooms !== 'object') state.qidRooms = {};
   var changed = false;
   var ordered = rows.slice().sort(function (a, b) { return ((a && a.seq) || 0) - ((b && b.seq) || 0); });
+  var qctx = buildQuestionRoomContext(ordered); /* v7.2: question_id → 부모 질문 방 라벨 */
   ordered.forEach(function (row) {
     if (!row || typeof row.seq !== 'number') return;
     if (row.seq > lastSeq) lastSeq = row.seq;
@@ -457,30 +558,48 @@ function mergeServerMessages(rows, room) {
     var author = rowAuthor(row);
     var isTopicRow = false;
     var topicRoomId = '';
-    /* v6.8: 서버의 1:1 방 행은 그 1:1 방으로 바로 보낸다. AI 회의실·결과물·다른 방에는 넣지 않는다. */
-    var pairRouteId = pairRoomIdOfRow(row);
-    if (pairRouteId) {
-      if (state.topicRowSeqs[key] !== pairRouteId) { state.topicRowSeqs[key] = pairRouteId; changed = true; }
-      if (room.id !== pairRouteId) {
-        var routeRoom = pairRoomById(pairRouteId);
+    /* v7.2 라우팅 우선순위: ① row.room → ② row.question_id(부모 질문의 room 상속) → ③ 본문 접두어 → ④ anchor */
+    var explicitLabel = normTopicTitle(row.room);
+    var routeLabel = explicitLabel;
+    if (!routeLabel && row.question_id) routeLabel = normTopicTitle(qctx.qidToLabel[String(row.question_id)] || '');
+    if (!routeLabel) routeLabel = normTopicTitle(oneOnOnePrefixOf(row.text) || topicPrefixTitle(row.text));
+    var dest = resolveRoomDestination(routeLabel);
+    var destLabel = (dest && dest.label) ? dest.label : routeLabel;
+
+    if (dest && dest.type === 'pair') {
+      /* v6.8: 서버의 1:1 방 행은 그 1:1 방으로 바로 보낸다. AI 회의실·결과물·다른 방에는 넣지 않는다. */
+      if (state.topicRowSeqs[key] !== dest.id) { state.topicRowSeqs[key] = dest.id; changed = true; }
+      if (row.question_id) rememberQuestionRoom(row.question_id, destLabel);
+      if (room.id !== dest.id) {
+        var routeRoom = pairRoomById(dest.id);
         if (routeRoom && mergeServerMessages([row], routeRoom)) changed = true;
         if (omitServerSeqFromRoom(room, row.seq)) changed = true;
         return;
       }
-    }
-    /* v7.0: sender가 'user'여도 name이 AI 별칭(자비스·jarvis·프라이데이·friday·피클·pickle·Gemini·제미나이)이면
-       rowAuthor가 이미 AI(멤버) 행으로 판별한다. 사람이 쓴 주제 방 행과 똑같이
-       본문 앞 [단톡방 주제: …]을 보고 그 주제 방(또는 1:1 방)으로 라우팅한다.
-       (예: sender=user·name=자비스인 PPT 행 seq=316 → 마오 주제 방에 자비스 흰색 말풍선으로) */
-    var pt = topicPrefixTitle(row.text);
-    if (pt) {
+      isTopicRow = true; topicRoomId = dest.id;
+      topicAnchor = { seq: row.seq, roomId: dest.id };
+    } else if (dest && dest.type === 'topic') {
+      /* v7.0: 사람 메시지든 AI(sender=user·name=별칭) 메시지든 방이 정해진 행이면
+         이 브라우저에 그 주제 방이 없을 때 서버 기록으로 자동 생성한다(기기 간 방 목록 동기화). */
+      if (dest.created) changed = true;
       isTopicRow = true;
-      /* v7.0: 사람 메시지든 AI(sender=user·name=별칭) 메시지든 [단톡방 주제: <제목>] 행이면
-         이 브라우저에 같은 제목의 주제 방이 없을 때 서버 기록으로 자동 생성한다(기기 간 방 목록 동기화). */
-      var ensuredTopic = ensureTopicRoomForTitle(pt);
-      if (ensuredTopic.created) changed = true;
-      topicRoomId = ensuredTopic.id || TOPIC_HIDDEN_ROOM;
+      topicRoomId = dest.id;
+      if (row.question_id) rememberQuestionRoom(row.question_id, destLabel);
       topicAnchor = { seq: row.seq, roomId: topicRoomId };
+    } else if (dest && dest.type === 'hidden') {
+      /* 삭제한 주제 방(또는 이름 바꾼 옛 제목) 행 → 이 기기에서는 숨김(__topic__) */
+      isTopicRow = true;
+      topicRoomId = TOPIC_HIDDEN_ROOM;
+      if (row.question_id) rememberQuestionRoom(row.question_id, destLabel);
+      topicAnchor = { seq: row.seq, roomId: topicRoomId };
+    } else if (dest && dest.type === 'results') {
+      /* 예약 방 '결과물'/'results' → 새 주제 방을 만들지 않고 실제 결과물 방 소유로만 표시한다. */
+      if (state.topicRowSeqs[key] !== RESULTS_ROOM_ID) { state.topicRowSeqs[key] = RESULTS_ROOM_ID; changed = true; }
+      if (room.id !== RESULTS_ROOM_ID && omitServerSeqFromRoom(room, row.seq)) changed = true;
+      return;
+    } else if (dest && dest.type === 'shared') {
+      /* 예약 방 'AI 회의실'/'shared' → 공용 기록 행 그대로(AI 회의실) */
+      topicAnchor = null;
     } else if (author.kind === 'user') {
       topicAnchor = null; /* 공용 대화의 사용자 발화 이후 */
     } else if (author.viaUserName) {
@@ -494,12 +613,12 @@ function mergeServerMessages(rows, room) {
         state.topicRowSeqs[key] = topicRoomId;
         changed = true; /* 이 브라우저에 그 주제 방이 있으면 그 방 소유로, 없으면 숨김 처리 */
         /* v6.9: 이 브라우저에 그 주제 방이 있으면 서버 행을 그 방에도 병합한다(안읽음 배지·동기화). */
-        if (routeTopicRow(row, topicRoomId)) changed = true;
+        if (topicRoomId !== TOPIC_HIDDEN_ROOM && routeTopicRow(row, topicRoomId)) changed = true;
         if (omitServerSeqFromRoom(room, row.seq)) changed = true;
         return;
       }
       if (mapped) { if (omitServerSeqFromRoom(room, row.seq)) changed = true; return; } /* 주제별 방에서 생긴 서버 행은 공용 방에 섞지 않는다 */
-      /* 주제 방 질문 뒤에 이어지는 멤버 답(같은 묶음)도 공용 방에 넣지 않는다. */
+      /* 주제 방 질문 뒤에 이어지는 멤버 답(방 신호가 없는 예전 행)도 공용 방에 넣지 않는다. */
       if (topicAnchor && author.kind === 'member' && !author.viaUserName && row.seq > topicAnchor.seq) {
         var anchorRoomId = topicAnchor.roomId || TOPIC_HIDDEN_ROOM;
         state.topicRowSeqs[key] = anchorRoomId;
@@ -510,15 +629,38 @@ function mergeServerMessages(rows, room) {
           if (mergeServerMessages([row], anchorPairRoom)) changed = true;
         }
         /* v6.9: 주제 방 대화의 답이면 이 브라우저의 그 주제 방에도 넣는다. */
-        if (!anchorPairRoom && routeTopicRow(row, anchorRoomId)) changed = true;
+        if (!anchorPairRoom) {
+          var anchorTopicRoom = routedRoomById(anchorRoomId);
+          if (anchorTopicRoom) {
+            if (row.question_id) rememberQuestionRoom(row.question_id, roomRouteLabel(anchorTopicRoom));
+            if (routeTopicRow(row, anchorRoomId)) changed = true;
+          }
+        }
         if (omitServerSeqFromRoom(room, row.seq)) changed = true;
         return;
       }
       if (row.seq <= (state.clearedBeforeSeq || 0)) return; /* 내 화면에서 숨긴 구간 */
     } else {
+      /* 주제별 방·1:1 방에 직접 병합 중 */
+      if (isTopicRow && topicRoomId && topicRoomId !== room.id) {
+        /* 다른 방에 속한 행이 이 방으로 들어오려 하면 그 방으로 보내고 여기서는 뺀다. */
+        if (topicRoomId !== TOPIC_HIDDEN_ROOM && routeTopicRow(row, topicRoomId)) changed = true;
+        if (omitServerSeqFromRoom(room, row.seq)) changed = true;
+        return;
+      }
+      if (dest && dest.type === 'shared' && !room.shared) {
+        /* 예약 방 'AI 회의실' 행이 주제 방에 섞여 들어오려 하면 공용 방으로 */
+        var sharedDest = sharedRoom();
+        if (sharedDest && sharedDest.id !== room.id) {
+          if (mergeServerMessages([row], sharedDest)) changed = true;
+          if (omitServerSeqFromRoom(room, row.seq)) changed = true;
+          return;
+        }
+      }
       if (mapped && mapped !== room.id && mapped !== TOPIC_HIDDEN_ROOM) return;
       if (mapped !== room.id) { state.topicRowSeqs[key] = room.id; changed = true; }
       if (isTopicRow) topicAnchor = { seq: row.seq, roomId: room.id };
+      if (row.question_id && !room.results) rememberQuestionRoom(row.question_id, roomRouteLabel(room));
     }
     var msg = serverRowToMessage(row);
     /* 서버 기록에는 주제 맥락 · 1:1 방 앞문장이 붙어 있으니 말풍선에는 알맹이만 보여준다.
@@ -853,12 +995,19 @@ function loadState() {
       if (typeof t === 'string' && t.replace(/\s+/g, ' ').trim()) deletedTopicTitles.push(t.replace(/\s+/g, ' ').trim().slice(0, 40));
     });
   }
+  /* v7.2: question_id → 부모 질문 방 라벨(서버 question_id 답글이 어느 방인지 기억) */
+  var qidRooms = {};
+  if (s.qidRooms && typeof s.qidRooms === 'object') {
+    Object.keys(s.qidRooms).forEach(function (q) {
+      if (q && typeof s.qidRooms[q] === 'string' && s.qidRooms[q].trim()) qidRooms[String(q)] = s.qidRooms[q].replace(/\s+/g, ' ').trim().slice(0, 40);
+    });
+  }
 
   return {
     version: 6, rooms: rooms, currentRoomId: cur, members: members, settings: settings,
     clearedBeforeSeq: (typeof s.clearedBeforeSeq === 'number' && s.clearedBeforeSeq > 0) ? Math.floor(s.clearedBeforeSeq) : 0,
     profileName: profileName, lastActivity: lastActivity, topicRowSeqs: topicRowSeqs,
-    deletedTopicTitles: deletedTopicTitles,
+    deletedTopicTitles: deletedTopicTitles, qidRooms: qidRooms,
     results: resultsData, lastReadAt: lastReadAt, memos: memos
   };
 }
@@ -890,6 +1039,7 @@ function saveState() {
       lastActivity: state.lastActivity || {},
       topicRowSeqs: state.topicRowSeqs || {},
       deletedTopicTitles: state.deletedTopicTitles || [],
+      qidRooms: state.qidRooms || {},
       results: state.results || { pins: [], sent: [], hidden: {} },
       lastReadAt: state.lastReadAt || {},
       memos: state.memos || []
@@ -973,6 +1123,13 @@ var RESULT_NOISE_RE = /(연동\s*테스트|테스트예요|테스트야|테스�
 function isResultServerRow(row) {
   if (!row || typeof row !== 'object') return false;
   if (row.status === 'pending') return false;
+  /* v7.2: 예약 방 '결과물'/'results' 로 명시된 서버 행은 결과물 방 행이다(주제 방을 새로 만들지 않는다). */
+  var reserved = reservedRoomKind(row.room);
+  if (reserved === 'results') {
+    if (rowAuthor(row).kind !== 'member') return false;
+    return !!String(row.text == null ? '' : row.text).trim();
+  }
+  if (reserved === 'shared') return false; /* 'AI 회의실'/'shared' 행은 결과물이 아니다 */
   if (isTopicRowSeq(row.seq)) return false;
   if (topicPrefixTitle(row.text)) return false;
   if (oneOnOnePrefixOf(row.text)) return false; /* v6.8: 1:1 방 행은 결과물 방에 넣지 않는다 */
@@ -1128,6 +1285,7 @@ function unreadCount(room) {
   (room.messages || []).forEach(function (m) {
     if (!m || (m.type !== 'user' && m.type !== 'speech')) return;
     if (m.mine) return;
+    if (isPlaceholderMessage(m)) return; /* v7.2: pending 자리표시자('답을 기다리고 있어요…')·'연결 전' 상태 말풍선은 안읽음 배지에서 제외 */
     var t = messageTimeOf(m);
     if (t > since) n++;
   });
@@ -3196,7 +3354,7 @@ function collectDrawerFiles(scope) {
       if (!atts.length) return;
       var who = m.type === 'user' ? (m.name || myName()) : (m.name || '멤버');
       atts.forEach(function (a) {
-        list.push({ name: a.name, url: a.url, isImage: a.isImage, who: who, time: m.time || 0, roomId: r.id, roomLabel: roomLabelOf(r) });
+        list.push({ name: betterAttachmentName(a), url: a.url, isImage: a.isImage, who: who, time: m.time || 0, roomId: r.id, roomLabel: roomLabelOf(r) });
       });
     });
   });
@@ -3205,7 +3363,7 @@ function collectDrawerFiles(scope) {
     findAttachments((mm.title || '') + ' ' + (mm.text || '')).forEach(function (a) {
       var owner = findRoom(mm.roomId);
       list.push({
-        name: a.name || mm.title || '파일', url: a.url, isImage: a.isImage,
+        name: betterAttachmentName(a) || mm.title || '파일', url: a.url, isImage: a.isImage,
         who: '메모' + (mm.title ? ' · ' + mm.title : ''), time: mm.createdAt || 0,
         roomId: mm.roomId, roomLabel: roomLabelOf(owner || { title: '자료함' })
       });
@@ -3500,15 +3658,57 @@ function fileIconFor(name) {
   if (e === 'mp3' || e === 'wav' || e === 'm4a') return '🎵';
   return '📎';
 }
+/* ---------- v7.2: 깨진 파일 이름 표시 개선 ----------
+   파일명이 밑줄만 길게 이어진 깨진 이름(예: __________________.pptx)이면
+   ① 같은 파일 URL을 가진 다른 메시지(서버 기록·방 기록)의 읽기 좋은 이름 → ② URL 경로의 사람이 읽을 이름
+   → ③ '첨부 파일 (.pptx)' 깔끔한 폴백 순으로 보여 준다. */
+var BROKEN_FILE_NAME_RE = /_{4,}/;
+var GENERATED_UPLOAD_NAME_RE = /^\d{10,}-[a-z0-9]{4,12}\.[a-z0-9]{1,8}$/i;
+function isBrokenFileName(name) {
+  return BROKEN_FILE_NAME_RE.test(String(name == null ? '' : name).trim());
+}
+function cleanAttachmentNameCandidate(raw) {
+  var n = String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim();
+  if (!n) return '';
+  n = n.replace(/\s*\([^)]*\)\s*$/, '').trim(); /* 크기 표기 제거 */
+  if (!n || isBrokenFileName(n)) return '';
+  if (!/\.[a-z0-9]{1,8}$/i.test(n)) return '';
+  if (GENERATED_UPLOAD_NAME_RE.test(n)) return ''; /* 1798…-ab12cd 같은 자동 생성 이름은 안 쓴다 */
+  return n;
+}
+function betterAttachmentName(a) {
+  var name = String((a && a.name) || '').replace(/\s+/g, ' ').trim();
+  var url = (a && a.url) || '';
+  var ext = extOf(name || url);
+  if (!isBrokenFileName(name)) return name || fileNameFromUrl(url);
+  var best = '';
+  function consider(text) {
+    if (!text || text.indexOf(url) === -1) return;
+    findAttachments(text).forEach(function (x) {
+      if (!x || x.url !== url) return;
+      var cand = cleanAttachmentNameCandidate(x.name);
+      if (cand && (!best || cand.length > best.length)) best = cand;
+    });
+  }
+  Object.keys(allServerRows).forEach(function (k) { consider(String((allServerRows[k] && allServerRows[k].text) || '')); });
+  (state.rooms || []).forEach(function (r) {
+    (r.messages || []).forEach(function (m) { if (m && typeof m.text === 'string') consider(m.text); });
+  });
+  if (best) return best;
+  var fromUrl = fileNameFromUrl(url);
+  if (fromUrl && !isBrokenFileName(fromUrl) && !GENERATED_UPLOAD_NAME_RE.test(fromUrl)) return fromUrl;
+  return '첨부 파일' + (ext ? ' (.' + ext + ')' : '');
+}
 function attachmentHtml(a) {
+  var shownName = betterAttachmentName(a);
   if (a.isImage) {
     return '<a class="att-img" href="' + esc(a.url) + '" target="_blank" rel="noopener noreferrer" title="크게 보기">' +
-      '<img src="' + esc(a.url) + '" alt="' + esc(a.name || '이미지') + '" loading="lazy"></a>';
+      '<img src="' + esc(a.url) + '" alt="' + esc(shownName || '이미지') + '" loading="lazy"></a>';
   }
   var e = extOf(a.name || a.url);
   return '<a class="att-file" href="' + esc(a.url) + '" target="_blank" rel="noopener noreferrer">' +
     '<span class="att-ico">' + fileIconFor(a.name || a.url) + '</span>' +
-    '<span class="att-info"><span class="att-name">' + esc(a.name || fileNameFromUrl(a.url)) + '</span>' +
+    '<span class="att-info"><span class="att-name">' + esc(shownName || fileNameFromUrl(a.url)) + '</span>' +
     '<span class="att-ext">' + esc((e || 'FILE').toUpperCase()) + ' · 열기</span></span>' +
     '<span class="att-open" aria-hidden="true">↗</span></a>';
 }
@@ -4318,6 +4518,12 @@ function init() {
     pairRoomIdFromLabel: pairRoomIdFromLabel,
     pairRoomIdOfRow: pairRoomIdOfRow,
     stripRoutingPrefixes: stripRoutingPrefixes,
+    reservedRoomKind: reservedRoomKind,
+    explicitRoomLabel: explicitRoomLabel,
+    resolveRoomDestination: resolveRoomDestination,
+    buildQuestionRoomContext: buildQuestionRoomContext,
+    isBrokenFileName: isBrokenFileName,
+    betterAttachmentName: betterAttachmentName,
     stageFiles: stageFiles,
     removeStagedFile: removeStagedFile,
     clearStagedFiles: clearStagedFiles,
