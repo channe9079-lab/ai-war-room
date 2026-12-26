@@ -873,7 +873,7 @@ function welcomeHtml() {
   if (room.shared) {
     html += '<div class="room-intro"><b>공용 단톡방</b> · Muse 공간과 같은 서버 공용 기록을 함께 보고 있어요. 새 주제로 이야기하려면 위의 <b>＋ 새 단톡방</b>을 눌러 주세요.</div>';
   } else {
-    html += '<div class="room-intro topic"><b>주제 · ' + esc(room.title || '') + '</b><br>이 방에서는 이 주제 맥락으로 AI가 답해요. @멘션으로 불러 보세요.</div>';
+    html += '<div class="room-intro topic"><b>주제 · ' + esc(room.title || '') + '</b><br>이 방에서는 이 주제 맥락으로 AI가 답해요. 그냥 쓰면 모두에게 물어봐요.</div>';
   }
   return html;
 }
@@ -1181,12 +1181,10 @@ function sendChatMessage(text) {
   if (!pm.all && !pm.matched.length) {
     if (room.shared) {
       postSharedMessage(text);
-    } else {
-      addMessage(room, { type: 'user', text: text, name: myName(), mine: true });
-      saveState();
-      renderStream(); renderRooms(); scrollToBottom();
+      return;
     }
-    return;
+    /* 주제 방에서는 멘션이 없어도 방 전체(@모두)에게 묻는 것으로 본다. */
+    pm.all = true;
   }
   var clientId = newClientId();
   addMessage(room, { type: 'user', text: text, name: myName(), mine: true, clientId: clientId });
