@@ -1,7 +1,7 @@
 'use strict';
 
 /* ============================================================
- * AI 팀 단톡방 — 카카오톡 UX · 결과물 방 · AI 회의실 버전 (v6)
+ * AI 팀 단톡방 — 카카오톡 UX · 결과물 방 · AI 회의실 버전 (v6 · 이름 호출 대상 자동 인식 v6.7)
  *  - 방 3종: 📋 결과물(id results, 기본 시작 방) / 💬 AI 회의실(id shared) / ＋ 새 단톡방(주제 방)
  *    · 결과물 : 병찬 님이 결과물 방에서 보낸 지시(+그 직접 답) · 서버 공용 기록에서 결과 태그/완료 보고를
  *      만족하는 최종 결과만 · 회의실에서 '결과물로 보내기'로 이 브라우저에 찍어 둔 핀(pin)
@@ -16,7 +16,7 @@
  * ============================================================ */
 
 var LS_KEY = 'ai-war-room:v1';
-var APP_VERSION = '6.6.0';
+var APP_VERSION = '6.7.0';
 var API_BASE = 'https://ai-war-room-api.vercel.app';
 
 var ORDER1 = ['jarvis', 'gemini', 'friday', 'pickle'];
@@ -1767,16 +1767,62 @@ function renderRooms() {
  * 11. @멘션 처리 · 단톡방 응답
  * ============================================================ */
 
+/* v6.7: @ 없이 이름만 불러도 그 멤버를 부른 걸로 본다.
+   예) "이거 다시 해 자비스", "피클아 확인해줘", "제미나이, 프라이데이 검토해"
+   - 명시 @멘션(@자비스 · @Gemini · @모두 등)이 하나라도 있으면 그걸 그대로 따른다.
+   - @멘션이 없을 때만 이름(별칭·호격·조사 포함)을 찾는다. */
+var PLAIN_NAME_SUFFIXES = ['께서', '에게', '한테', '처럼', '보다', '부터', '까지', '하고', '이랑', '라도', '라서', '이나',
+  '님', '야', '아', '여', '시', '씨', '요', '께', '랑', '와', '과', '나', '은', '는', '이', '가', '을', '를', '도', '만', '의'];
+function memberNameAliases(member) {
+  var list = (MEMBER_ALIASES[member && member.id] || []).slice();
+  var base = String((member && member.name) || '');
+  if (base) list.push(base);
+  var out = [];
+  list.forEach(function (a) {
+    var low = String(a || '').trim().toLowerCase();
+    if (low && out.indexOf(low) === -1) out.push(low);
+  });
+  return out;
+}
+/* 이름이 다른 낱말의 일부가 아닐 때만 부른 걸로 본다(예: "자비스러운"·"슈퍼자비스"는 제외).
+   한국어 이름 뒤에는 조사·호격이 붙어도(자비스야·피클아·프라이데이한테·자비스님) 인식한다. */
+function hasPlainNameMention(text, member) {
+  var t = String(text || '');
+  if (!t) return false;
+  var names = memberNameAliases(member);
+  for (var i = 0; i < names.length; i++) {
+    var a = names[i];
+    var re;
+    if (/^[a-z0-9]+$/.test(a)) {
+      re = new RegExp('(?:^|[^A-Za-z0-9])' + escapeRegExp(a) + '(?![A-Za-z0-9])', 'i');
+    } else {
+      re = new RegExp('(?:^|[^가-힣A-Za-z0-9])' + escapeRegExp(a) +
+        '(?=$|[^가-힣A-Za-z0-9]|(?:' + PLAIN_NAME_SUFFIXES.join('|') + '))');
+    }
+    if (re.test(t)) return true;
+  }
+  return false;
+}
+/* 반환: { all: @모두 여부, matched: @멘션으로 불린 id, plain: @ 없이 이름만 불러 불린 id(@멘션이 있을 땐 항상 빈 배열) } */
 function parseMentions(text) {
   var t = String(text || '');
   var low = t.toLowerCase();
   var all = /@(모두|전원|all|everyone|둘\s*다)/i.test(t);
   var matched = [];
   state.members.forEach(function (m) {
-    var name = String(m.name || '').toLowerCase();
-    if (name && low.indexOf('@' + name) !== -1) matched.push(m.id);
+    var names = memberNameAliases(m);
+    for (var i = 0; i < names.length; i++) {
+      if (names[i] && low.indexOf('@' + names[i]) !== -1) { matched.push(m.id); break; }
+    }
   });
-  return { all: all, matched: matched };
+  var plain = [];
+  /* 인용 헤더([답장 | 자비스: …])가 아니라 새로 쓴 본문만 넘겨받는다. */
+  if (!all && !matched.length) {
+    state.members.forEach(function (m) {
+      if (hasPlainNameMention(t, m)) plain.push(m.id);
+    });
+  }
+  return { all: all, matched: matched, plain: plain };
 }
 
 function stripMentions(text) {
@@ -1829,10 +1875,16 @@ function sendChatMessage(text) {
   var fullText = replyPrefix ? (replyPrefix + text) : text;
   if (room.results) { sendFromResults(fullText, text); return; }
   var pm = parseMentions(text);
-  /* 멘션이 없으면 AI를 부르지 않는다.
-     공용 방은 서버 공용 기록에 남기고(공간에도 그대로 보인다), 주제별 방은 이 브라우저에만 저장한다. */
   var isPairRoom = !!(room.pair && room.pair.length);
-  if (!pm.all && !pm.matched.length) {
+  /* 이름만 부른 경우(v6.7): 1:1 방에서는 그 방의 두 멤버만 후보로 본다. */
+  var plainIds = pm.plain || [];
+  if (isPairRoom) {
+    plainIds = plainIds.filter(function (id) { return room.pair.indexOf(id) !== -1; });
+  }
+  var usedPlain = !pm.all && !pm.matched.length && plainIds.length > 0;
+  /* 멘션도 이름 호칭도 없으면 AI를 부르지 않는다.
+     공용 방은 서버 공용 기록에 남기고(공간에도 그대로 보인다), 주제별 방은 이 브라우저에만 저장한다. */
+  if (!pm.all && !pm.matched.length && !usedPlain) {
     if (room.shared) {
       postSharedMessage(fullText);
       return;
@@ -1851,7 +1903,7 @@ function sendChatMessage(text) {
 
   var activeIds = state.members.filter(function (m) { return m.active; }).map(function (m) { return m.id; });
   var targets = [];
-  if (isPairRoom && (pm.all || !pm.matched.length)) {
+  if (isPairRoom && (pm.all || (!pm.matched.length && !usedPlain))) {
     targets = room.pair.filter(function (id) { return activeIds.indexOf(id) !== -1; });
     if (pm.all && pm.matched.length) {
       pm.matched.forEach(function (id) { if (room.pair.indexOf(id) !== -1 && targets.indexOf(id) === -1) targets.push(id); });
@@ -1865,9 +1917,10 @@ function sendChatMessage(text) {
   } else if (pm.all) {
     targets = activeIds.slice();
   } else {
-    targets = pm.matched.filter(function (id) { return activeIds.indexOf(id) !== -1; });
-    if (!targets.length && pm.matched.length) {
-      var offNames = pm.matched.map(function (id) { var mm = memberById(id); return mm ? mm.name : id; }).join(', ');
+    var wantedIds = usedPlain ? plainIds : pm.matched;
+    targets = wantedIds.filter(function (id) { return activeIds.indexOf(id) !== -1; });
+    if (!targets.length && wantedIds.length) {
+      var offNames = wantedIds.map(function (id) { var mm = memberById(id); return mm ? mm.name : id; }).join(', ');
       addMessage(room, { type: 'system', text: offNames + ' — 지금은 꺼져 있어요. 설정(⚙)에서 켜면 부를 수 있어요.' });
       saveState();
       renderStream();
@@ -2053,7 +2106,11 @@ function sendFromResults(text, rawForMentions) {
   var activeIds = state.members.filter(function (m) { return m.active; }).map(function (m) { return m.id; });
   var targets = [];
   if (pm.all) targets = activeIds.slice();
-  else targets = pm.matched.filter(function (id) { return activeIds.indexOf(id) !== -1; });
+  else {
+    /* @멘션이 없으면 이름만 부른 호칭(v6.7)으로 대상이 정해진다. */
+    var wantedIds = pm.matched.length ? pm.matched : (pm.plain || []);
+    targets = wantedIds.filter(function (id) { return activeIds.indexOf(id) !== -1; });
+  }
   if (targets.length) {
     targets.sort(function (a, b) { return ORDER1.indexOf(a) - ORDER1.indexOf(b); });
     targets = targets.slice(0, 4);
