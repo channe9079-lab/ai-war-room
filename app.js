@@ -16,7 +16,7 @@
  * ============================================================ */
 
 var LS_KEY = 'ai-war-room:v1';
-var APP_VERSION = '6.4.0';
+var APP_VERSION = '6.5.0';
 var API_BASE = 'https://ai-war-room-api.vercel.app';
 
 var ORDER1 = ['jarvis', 'gemini', 'friday', 'pickle'];
@@ -1172,7 +1172,7 @@ function renderAll() {
 function renderHeader() {
   var room = currentRoom();
   var isResults = !!room.results;
-  memberCountEl.textContent = isResults ? '' : String(state.members.length + 1);
+  memberCountEl.textContent = isResults ? '' : String((room.pairRoom && room.pair ? room.pair.length : state.members.length) + 1);
   if (roomHeadingTextEl) roomHeadingTextEl.textContent = (room && room.title) ? room.title : '새 채팅방';
   statusLineEl.innerHTML = state.members.map(function (m) {
     var pm = presenceMeta(m.id);
@@ -1206,6 +1206,7 @@ function welcomeHtml() {
   var html = '<div class="date-pill">' + fmtDateKorean(room.createdAt) + '</div>';
   state.members.forEach(function (m) {
     if (!m.active) return;
+    if (room.pairRoom && room.pair && room.pair.indexOf(m.id) === -1) return;
     html += renderGroup([{
       id: uid(), type: 'speech', memberId: m.id, name: m.name, tag: m.tag, color: m.color, text: welcomeText(m),
       source: (backendReachable && backendConfigured(m.id)) ? 'api' : 'offline', time: room.createdAt, welcome: true
@@ -1860,16 +1861,19 @@ function sendChatMessage(text) {
 
   var activeIds = state.members.filter(function (m) { return m.active; }).map(function (m) { return m.id; });
   var targets = [];
-  if (pm.all) {
-    targets = activeIds.slice();
-  } else if (isPairRoom && !pm.matched.length) {
+  if (isPairRoom && (pm.all || !pm.matched.length)) {
     targets = room.pair.filter(function (id) { return activeIds.indexOf(id) !== -1; });
+    if (pm.all && pm.matched.length) {
+      pm.matched.forEach(function (id) { if (room.pair.indexOf(id) !== -1 && targets.indexOf(id) === -1) targets.push(id); });
+    }
     if (!targets.length) {
       addMessage(room, { type: 'system', text: '이 1:1 방의 두 멤버가 모두 꺼져 있어요. 설정(⚙)에서 켜면 부를 수 있어요.' });
       saveState(); renderStream(); scrollToBottom();
       toast('두 멤버가 모두 꺼져 있어요.');
       return;
     }
+  } else if (pm.all) {
+    targets = activeIds.slice();
   } else {
     targets = pm.matched.filter(function (id) { return activeIds.indexOf(id) !== -1; });
     if (!targets.length && pm.matched.length) {
