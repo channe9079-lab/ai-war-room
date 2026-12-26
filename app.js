@@ -1174,6 +1174,7 @@ function rebuildResultsRoom() {
     if (!isResultServerRow(row)) return;
     seenSeq[k] = true;
     var m = serverRowToMessage(row);
+    if (m.text) m.text = stripRoutingPrefixes(m.text); /* v7.2: 예약 방 행의 [단톡방 주제: 결과물] 접두어 제거 */
     m.resultKind = 'result';
     if (!m.id) m.id = 's' + row.seq;
     items.push({ t: m.time || 0, seq: row.seq, order: 1, msg: m });
@@ -2057,12 +2058,23 @@ function renderComposerArea() {
   }
 }
 
+/* v7.2: 사이드바 미리보기에서도 깨진 밑줄 파일명(__________________.pptx)은 읽기 좋은 이름/폴백으로 보여 준다. */
+function previewDisplayText(text) {
+  var t = String(text == null ? '' : text);
+  if (t.indexOf('📎') === -1 || !/_{4,}/.test(t)) return t;
+  findAttachments(t).forEach(function (a) {
+    if (!a || !isBrokenFileName(a.name)) return;
+    var shown = betterAttachmentName(a);
+    if (shown) t = t.split(a.name).join(shown);
+  });
+  return t;
+}
 function lastPreviewText(room) {
   /* v6.9: 배열의 마지막 요소가 아니라 실제 표시 가능한 최신 메시지(대기 자리표시자 제외, 시각·seq 정렬)를 본다. */
   var m = latestDisplayMessage(room);
   if (m) {
-    if (m.type === 'user') return '나: ' + m.text;
-    if (m.type === 'speech') return (m.name || '') + ': ' + m.text;
+    if (m.type === 'user') return '나: ' + previewDisplayText(m.text);
+    if (m.type === 'speech') return (m.name || '') + ': ' + previewDisplayText(m.text);
     if (m.type === 'conclusion') return '최종 결론 · ' + ((m.conclusion && m.conclusion.summary) || '');
   }
   if (room.results) return '아직 결과물이 없어요 — AI 팀이 보낸 결과가 여기 모여요';
