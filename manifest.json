@@ -1,30 +1,48 @@
 {
-  "name": "AI 팀 단톡방 — 4인방 AI 단톡방",
-  "short_name": "AI 팀 단톡방",
-  "description": "자비스·Gemini·프라이데이·피클 4인방과 카카오톡처럼 @멘션으로 대화하고, 회의 모드에서는 서로 이름을 부르며 토론한 뒤 결론 카드까지 정리하는 100% 무료 한국어 AI 단톡방.",
+  "name": "OH",
+  "short_name": "OH",
+  "description": "결과물 방과 AI 회의실로 나뉜 AI 채팅 앱.",
   "lang": "ko",
   "dir": "ltr",
   "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "display_override": ["standalone", "minimal-ui"],
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
   "orientation": "any",
   "background_color": "#B2C7D9",
   "theme_color": "#B2C7D9",
-  "categories": ["productivity", "social", "utilities"],
+  "categories": [
+    "productivity",
+    "social",
+    "utilities"
+  ],
   "icons": [
     {
-      "src": "icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
       "purpose": "maskable"
+    },
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
     }
   ]
 }

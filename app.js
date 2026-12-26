@@ -16,7 +16,7 @@
  * ============================================================ */
 
 var LS_KEY = 'ai-war-room:v1';
-var APP_VERSION = '6.2.0';
+var APP_VERSION = '6.3.0';
 var API_BASE = 'https://ai-war-room-api.vercel.app';
 
 var ORDER1 = ['jarvis', 'gemini', 'friday', 'pickle'];
@@ -1038,6 +1038,7 @@ var settingsDrawerEl, settingsScrimEl;
 var newRoomScrimEl, toastEl, modalScrimEl, day;
 var drawerSheetEl, drawerScrimEl, drawerBodyEl, drawerBtnEl, attachInputEl, attachBtnEl;
 var searchBtnEl, searchBarEl, searchInputEl, searchCountEl, sideSearchInputEl;
+var replyBarEl, replyToLabelEl, replySnipEl;
 
 function cacheEls() {
   streamEl = $('#stream');
@@ -1071,6 +1072,9 @@ function cacheEls() {
   searchInputEl = $('#searchInput');
   searchCountEl = $('#searchCount');
   sideSearchInputEl = $('#sideSearchInput');
+  replyBarEl = $('#replyBar');
+  replyToLabelEl = $('#replyToLabel');
+  replySnipEl = $('#replySnip');
   toastEl = $('#toast');
   modalScrimEl = $('#confirmScrim');
 }
@@ -1191,6 +1195,7 @@ function msgActionsHtml(m, room) {
   if (!m || m.welcome) return '';
   var out = '<span class="msg-actions">';
   out += '<button type="button" data-act="copy" title="텍스트 복사">복사</button>';
+  if (m.type === 'user' || m.type === 'speech') out += '<button type="button" data-act="reply" title="이 메시지에 답장">답장</button>';
   if (room.shared) out += '<button type="button" class="pin" data-act="pin" title="결과물 방에 보내기">결과물로 보내기</button>';
   if (room.results && m.resultKind === 'pin') out += '<button type="button" class="unpin" data-act="unpin" title="결과물 방에서 빼기">결과물에서 빼기</button>';
   out += '</span>';
@@ -1751,20 +1756,22 @@ function stripTopicPrefix(text) {
 
 function sendChatMessage(text) {
   var room = currentRoom();
-  if (room.results) { sendFromResults(text); return; }
+  var replyPrefix = replyPrefixFor(replyTarget);
+  var fullText = replyPrefix ? (replyPrefix + text) : text;
+  if (room.results) { sendFromResults(fullText, text); return; }
   var pm = parseMentions(text);
   /* 멘션이 없으면 AI를 부르지 않는다.
      공용 방은 서버 공용 기록에 남기고(공간에도 그대로 보인다), 주제별 방은 이 브라우저에만 저장한다. */
   if (!pm.all && !pm.matched.length) {
     if (room.shared) {
-      postSharedMessage(text);
+      postSharedMessage(fullText);
       return;
     }
     /* 주제 방에서는 멘션이 없어도 방 전체(@모두)에게 묻는 것으로 본다. */
     pm.all = true;
   }
   var clientId = newClientId();
-  addMessage(room, { type: 'user', text: text, name: myName(), mine: true, clientId: clientId });
+  addMessage(room, { type: 'user', text: fullText, name: myName(), mine: true, clientId: clientId });
   room.updatedAt = Date.now();
   if (room.shared) saveSoon();
   renderStream();
@@ -1789,7 +1796,7 @@ function sendChatMessage(text) {
       if (room.shared) {
         fetch(API_BASE + '/api/messages', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: myName(), text: text, clientId: clientId })
+          body: JSON.stringify({ name: myName(), text: fullText, clientId: clientId })
         }).then(function (res) { return res.json().catch(function () { return {}; }); })
           .then(function (data) { if (data && data.message) { mergeServerMessages([data.message], room); renderStream(); } })
           .catch(function () {});
@@ -1800,7 +1807,7 @@ function sendChatMessage(text) {
   }
   targets.sort(function (a, b) { return ORDER1.indexOf(a) - ORDER1.indexOf(b); });
   targets = targets.slice(0, 4); /* @모두 포함 최대 4번까지 이어 말하기 제한 */
-  runChatReplies(text, targets, clientId);
+  runChatReplies(fullText, targets, clientId);
 }
 
 async function runChatReplies(rawText, targets, clientId) {
@@ -1952,9 +1959,9 @@ async function runResultsReplies(rawText, targets, clientId, sent) {
 }
 
 /* 결과물 방에서 지시 보내기: 공용 기록에 남기고, 멘션이 있으면 바로 답을 받는다. */
-function sendFromResults(text) {
+function sendFromResults(text, rawForMentions) {
   var shared = sharedRoom();
-  var pm = parseMentions(text);
+  var pm = parseMentions(typeof rawForMentions === 'string' ? rawForMentions : text);
   var clientId = newClientId();
   var sent = { id: uid(), clientId: clientId, text: text, name: myName(), time: Date.now(), seq: null };
   state.results.sent.push(sent);
@@ -2236,10 +2243,13 @@ function primaryAction() {
   composerInput.value = '';
   autosize();
   if (ui.meetingMode) {
-    startMeeting(stripMentions(text) || text);
+    var mtext = stripMentions(text) || text;
+    clearReply();
+    startMeeting(mtext);
     return;
   }
   sendChatMessage(text);
+  clearReply();
 }
 
 function autosize() {
@@ -2439,6 +2449,13 @@ function viewInShared(seq) {
 function handleStreamAction(btn) {
   var act = btn.getAttribute('data-act');
   if (act === 'view') { viewInShared(Number(btn.getAttribute('data-seq'))); return; }
+  if (act === 'jumpquote') { jumpToQuoted(btn.getAttribute('data-qmid') || (btn.closest('.bubble-line') ? btn.closest('.bubble-line').getAttribute('data-mid') : '')); return; }
+  if (act === 'reply') {
+    var rline = btn.closest ? btn.closest('.bubble-line') : null;
+    var rm = rline ? findMsgById(currentRoom(), rline.getAttribute('data-mid')) : null;
+    if (rm) setReplyTarget(rm);
+    return;
+  }
   var line = btn.closest ? btn.closest('.bubble-line') : null;
   var room = currentRoom();
   if (act === 'unpin') {
@@ -3064,10 +3081,25 @@ function attachmentHtml(a) {
     '<span class="att-ext">' + esc((e || 'FILE').toUpperCase()) + ' · 열기</span></span>' +
     '<span class="att-open" aria-hidden="true">↗</span></a>';
 }
+function parseQuotedReply(text) {
+  var s = String(text == null ? '' : text);
+  var m = /^\[답장 \| ([^:\]\n]+): ([^\]\n]*)\]\s*\n?/.exec(s);
+  if (!m) return null;
+  return { to: m[1].trim(), snippet: m[2].trim(), rest: s.slice(m[0].length) };
+}
+function quoteBlockHtml(m, qr) {
+  if (!qr) return '';
+  return '<button type="button" class="quote-block" data-act="jumpquote" data-qmid="' + esc(m.id || '') + '" title="원본 메시지로 이동">' +
+    '<span class="quote-to">' + esc(qr.to) + '에게 답장</span>' +
+    '<span class="quote-snip">' + esc(clip(oneLine(qr.snippet), 60)) + '</span></button>';
+}
 function renderBubbleContent(m) {
   var text = String(m.text == null ? '' : m.text);
+  var qr = m.type === 'welcome' ? null : parseQuotedReply(text);
+  var quoteHtml = quoteBlockHtml(m, qr);
+  if (qr) text = qr.rest;
   var atts = findAttachments(text);
-  if (!atts.length) return m.type === 'user' ? esc(text) : renderRichText(text);
+  if (!atts.length) return quoteHtml + (text ? (m.type === 'user' ? esc(text) : renderRichText(text)) : '');
   var rest = text;
   atts.forEach(function (a) {
     rest = rest.split(a.url).join(' ');
@@ -3075,11 +3107,64 @@ function renderBubbleContent(m) {
     if (a.name) rest = rest.split(a.name).join(' ');
   });
   rest = rest.replace(/📎/g, ' ').replace(/\([0-9.,]+\s*(B|KB|MB|GB)\)/gi, ' ').replace(/\s*\+\s*/g, ' ').replace(/\s+/g, ' ').trim();
-  if (/^📎/.test(text.trim())) rest = ''; /* 📎 첨부가 주인공인 글은 파일 카드만 보여준다 */
+  if (/^📎/.test(text.trim())) rest = '';
   var html = '';
   atts.forEach(function (a) { html += attachmentHtml(a); });
   if (rest) html += '<div class="att-text">' + (m.type === 'user' ? esc(rest) : renderRichText(rest)) + '</div>';
-  return html;
+  return quoteHtml + html;
+}
+
+/* ---------- 답장(인용) 상태 · 컴포저 미리보기 바 ---------- */
+var replyTarget = null;
+function updateReplyBar() {
+  if (!replyBarEl) return;
+  if (!replyTarget) { replyBarEl.hidden = true; return; }
+  if (replyToLabelEl) replyToLabelEl.textContent = replyTarget.name + '에게 답장';
+  if (replySnipEl) replySnipEl.textContent = clip(oneLine(replyTarget.snippet), 70);
+  replyBarEl.hidden = false;
+}
+function setReplyTarget(m) {
+  if (!m) return;
+  var who = m.name || (m.type === 'user' ? myName() : '멤버');
+  var qr = parseQuotedReply(m.text);
+  var raw = qr ? qr.rest : String(m.text || '');
+  replyTarget = { mid: m.id || '', name: who, snippet: clip(oneLine(raw), 60) };
+  updateReplyBar();
+  closeMentionPopup();
+  closePlusMenu();
+  composerInput.focus();
+}
+function clearReply() {
+  replyTarget = null;
+  updateReplyBar();
+}
+function replyPrefixFor(target) {
+  if (!target) return '';
+  return '[답장 | ' + target.name + ': ' + target.snippet + ']\n';
+}
+function jumpToQuoted(msgId) {
+  var room = currentRoom();
+  var m = findMsgById(room, msgId);
+  if (!m) return;
+  var qr = parseQuotedReply(m.text);
+  if (!qr) return;
+  var ms = room.messages || [];
+  var idx = ms.indexOf(m);
+  var target = null;
+  for (var i = (idx === -1 ? ms.length - 1 : idx - 1); i >= 0; i--) {
+    var x = ms[i];
+    if (!x || (x.type !== 'user' && x.type !== 'speech')) continue;
+    var xn = x.name || (x.type === 'user' ? myName() : '');
+    if (xn !== qr.to) continue;
+    if (oneLine(x.text || '').indexOf(qr.snippet) !== -1) { target = x; break; }
+  }
+  if (!target) { toast('원본 메시지를 찾지 못했어요.'); return; }
+  var sel = (window.CSS && CSS.escape) ? CSS.escape(target.id) : target.id;
+  var el = streamInnerEl.querySelector('[data-mid="' + sel + '"]');
+  if (!el) { toast('원본 메시지가 화면에 없어요.'); return; }
+  try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {}
+  el.classList.add('flash');
+  setTimeout(function () { el.classList.remove('flash'); }, 2100);
 }
 
 function readFileBase64(file) {
@@ -3426,6 +3511,8 @@ function bindEvents() {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeSearch(); return; }
     });
   }
+  var replyCloseBtn = $('#replyClose');
+  if (replyCloseBtn) replyCloseBtn.addEventListener('click', function () { clearReply(); composerInput.focus(); });
   /* 채팅 목록 검색 */
   if (sideSearchInputEl) sideSearchInputEl.addEventListener('input', function () { ui.sideQuery = sideSearchInputEl.value || ''; renderRooms(); });
 
@@ -3526,6 +3613,7 @@ function bindEvents() {
       if (!modalScrimEl.hidden) { closeConfirm(false); return; }
       if (drawerSheetEl && drawerSheetEl.classList.contains('open')) { closeDrawer(); return; }
       if (settingsDrawerEl.classList.contains('open')) { closeSettings(); return; }
+      if (replyTarget) { clearReply(); return; }
       if (isMobileView() && document.body.classList.contains('room-open')) { document.body.classList.remove('room-open'); return; }
     }
   });
@@ -3634,7 +3722,11 @@ function init() {
     closeSearch: closeSearch,
     onSearchInput: onSearchInput,
     stepSearch: stepSearch,
-    searchState: searchState
+    searchState: searchState,
+    setReplyTarget: setReplyTarget,
+    clearReply: clearReply,
+    parseQuotedReply: parseQuotedReply,
+    jumpToQuoted: jumpToQuoted
   };
 }
 
