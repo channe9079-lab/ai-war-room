@@ -15,7 +15,7 @@
 <meta name="apple-mobile-web-app-title" content="AI 팀 단톡방">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-<link rel="stylesheet" href="style.css?v=6.0">
+<link rel="stylesheet" href="style.css?v=6.1">
 </head>
 <body>
 <div class="app" id="app">
@@ -55,11 +55,21 @@
 
     <!-- 컴포저 -->
     <div class="composer-zone">
+      <div class="mention-popup" id="mentionPopup" role="listbox" aria-label="멘션 추천" hidden></div>
+      <div class="plus-menu" id="plusMenu" role="menu" hidden>
+        <button type="button" class="plus-item" id="plusFileBtn" role="menuitem">
+          <svg class="plus-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h7L20 10.5v7A2.5 2.5 0 0 1 17.5 20h-11A2.5 2.5 0 0 1 4 17.5v-11Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M13 4v7h7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+          파일 첨부
+        </button>
+        <button type="button" class="plus-item" id="plusMeetingBtn" role="menuitem">
+          <svg class="plus-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5.6 18.4a9 9 0 0 1 0-12.8M18.4 5.6a9 9 0 0 1 0 12.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          회의 모드
+        </button>
+      </div>
       <div class="composer-inner">
-        <div class="mention-bar" id="mentionBar" aria-label="멘션"></div>
         <div class="meeting-bar" id="meetingBar" hidden></div>
         <div class="composer-row">
-          <button type="button" class="attach-btn" id="attachBtn" aria-label="파일 첨부" title="파일 첨부"><svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+          <button type="button" class="attach-btn" id="attachBtn" aria-label="파일 첨부" aria-haspopup="menu" aria-expanded="false" title="첨부"><svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
           <div class="input-box">
             <textarea id="composerInput" rows="1" maxlength="600" placeholder="메시지 입력" aria-label="메시지 입력"></textarea>
           </div>
@@ -161,6 +171,6 @@
 <input type="file" id="importFile" accept="application/json,.json" hidden>
 <input type="file" id="attachInput" accept="image/*,application/pdf,.doc,.docx,.hwp,.hwpx,.xls,.xlsx,.ppt,.pptx,.zip,.txt,.md,.csv,.json" multiple hidden>
 
-<script src="app.js?v=6.0" defer></script>
+<script src="app.js?v=6.1" defer></script>
 </body>
 </html>

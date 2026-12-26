@@ -16,7 +16,7 @@
  * ============================================================ */
 
 var LS_KEY = 'ai-war-room:v1';
-var APP_VERSION = '6.0.0';
+var APP_VERSION = '6.1.0';
 var API_BASE = 'https://ai-war-room-api.vercel.app';
 
 var ORDER1 = ['jarvis', 'gemini', 'friday', 'pickle'];
@@ -1032,7 +1032,7 @@ function pacing() {
  * 8. DOM 요소 캐시
  * ============================================================ */
 
-var streamEl, streamInnerEl, composerInput, sendBtnEl, mentionBarEl, meetingBarEl;
+var streamEl, streamInnerEl, composerInput, sendBtnEl, meetingBarEl, mentionPopupEl, plusMenuEl, plusFileBtnEl, plusMeetingBtnEl;
 var statusLineEl, avatarStackEl, memberCountEl, roomListEl, roomHeadingTextEl, newMsgPillEl, backBtnEl, headerClearBtnEl;
 var settingsDrawerEl, settingsScrimEl;
 var newRoomScrimEl, toastEl, modalScrimEl, day;
@@ -1043,7 +1043,10 @@ function cacheEls() {
   streamInnerEl = $('#streamInner');
   composerInput = $('#composerInput');
   sendBtnEl = $('#sendBtn');
-  mentionBarEl = $('#mentionBar');
+  mentionPopupEl = $('#mentionPopup');
+  plusMenuEl = $('#plusMenu');
+  plusFileBtnEl = $('#plusFileBtn');
+  plusMeetingBtnEl = $('#plusMeetingBtn');
   meetingBarEl = $('#meetingBar');
   statusLineEl = $('#statusLine');
   avatarStackEl = $('#avatarStack');
@@ -1115,6 +1118,8 @@ function renderAll() {
   renderComposerArea();
   renderRooms();
   hideNewMsgPill();
+  closeMentionPopup();
+  closePlusMenu();
 }
 
 function renderHeader() {
@@ -1379,34 +1384,104 @@ function scrollToBottom(smooth) {
   hideNewMsgPill();
 }
 
-function renderMentionBar() {
-  if (!mentionBarEl) return;
-  var html = state.members.map(function (m) {
-    return '<button type="button" class="mention-chip' + (m.active ? '' : ' off') + '" data-mention="' + m.id + '">' +
-      '<span class="chip-avatar" style="background:' + hexToRgba(m.color, 0.2) + ';color:' + m.color + ';border-color:' + hexToRgba(m.color, 0.45) + '">' + esc(initial(m.name)) + '</span>' +
-      '<span class="chip-name">@' + esc(m.name) + '</span>' +
-      '<span class="chip-dot' + (m.active ? ' on' : '') + '"></span></button>';
+/* ---------- @ 멘션 자동완성 · ＋ 메뉴 ---------- */
+var mentionState = { open: false, query: '', start: 0, end: 0, index: 0, lastQuery: '' };
+
+function mentionCandidates(query) {
+  var q = normAuthorName(query);
+  var list = [];
+  state.members.forEach(function (m) {
+    if (!m.active) return;
+    if (q && normAuthorName(m.name).indexOf(q) === -1 && normAuthorName(m.id).indexOf(q) === -1) return;
+    list.push({ id: m.id, name: m.name, label: '@' + m.name, tag: m.tag || '', color: m.color });
+  });
+  if (!q || '모두'.indexOf(q) !== -1 || 'all'.indexOf(q) !== -1) {
+    list.push({ id: 'all', name: '모두', label: '@모두', tag: '전체에게', color: '#6B7A89' });
+  }
+  return list;
+}
+function currentMentionToken() {
+  if (!composerInput) return null;
+  var pos = composerInput.selectionStart;
+  if (typeof pos !== 'number') return null;
+  var before = String(composerInput.value || '').slice(0, pos);
+  var m = /(^|\s)@([^\s@]{0,20})$/.exec(before);
+  if (!m) return null;
+  return { start: pos - m[2].length - 1, end: pos, query: m[2] };
+}
+function closeMentionPopup() {
+  mentionState.open = false;
+  if (mentionPopupEl) { mentionPopupEl.hidden = true; mentionPopupEl.innerHTML = ''; }
+}
+function renderMentionPopup() {
+  if (!mentionPopupEl) return;
+  if (!mentionState.open) { mentionPopupEl.hidden = true; mentionPopupEl.innerHTML = ''; return; }
+  var cands = mentionCandidates(mentionState.query);
+  if (!cands.length) { closeMentionPopup(); return; }
+  if (mentionState.index >= cands.length) mentionState.index = 0;
+  if (mentionState.index < 0) mentionState.index = cands.length - 1;
+  mentionPopupEl.innerHTML = cands.map(function (c, i) {
+    var ava = c.id === 'all'
+      ? '<span class="mp-ava" style="background:#EDF1F5;color:#5C6B7A">ALL</span>'
+      : '<span class="mp-ava" style="background:' + hexToRgba(c.color, 0.18) + ';color:' + c.color + '">' + esc(initial(c.name)) + '</span>';
+    return '<button type="button" class="mp-item' + (i === mentionState.index ? ' on' : '') + '" data-mid="' + esc(c.id) + '" role="option">' + ava +
+      '<span class="mp-name">' + esc(c.label) + '</span>' + (c.tag ? '<span class="mp-tag">' + esc(c.tag) + '</span>' : '') + '</button>';
   }).join('');
-  html += '<button type="button" class="mention-chip all" data-mention="all">' +
-    '<span class="chip-avatar all">ALL</span><span class="chip-name">@모두</span><span class="chip-dot"></span></button>';
-  if (!currentRoom().results) html += '<button type="button" class="meeting-toggle" id="meetingToggle">회의 모드</button>';
-  mentionBarEl.innerHTML = html;
+  mentionPopupEl.hidden = false;
+}
+function updateMentionPopup() {
+  var tok = currentMentionToken();
+  if (!tok) { closeMentionPopup(); return; }
+  mentionState.open = true;
+  if (tok.query !== mentionState.lastQuery) { mentionState.index = 0; mentionState.lastQuery = tok.query; }
+  mentionState.query = tok.query; mentionState.start = tok.start; mentionState.end = tok.end;
+  renderMentionPopup();
+}
+function selectMentionById(id) {
+  var label;
+  if (id === 'all') label = '@모두 ';
+  else {
+    var m = memberById(id);
+    if (!m) return;
+    label = '@' + m.name + ' ';
+  }
+  var v = String(composerInput.value || '');
+  var tok = currentMentionToken();
+  if (tok) {
+    composerInput.value = v.slice(0, tok.start) + label + v.slice(tok.end).replace(/^\s+/, '');
+    var pos = tok.start + label.length;
+    try { composerInput.setSelectionRange(pos, pos); } catch (e) {}
+  } else {
+    composerInput.value = label + v.replace(/^\s+/, '');
+    try { composerInput.setSelectionRange(label.length, label.length); } catch (e) {}
+  }
+  closeMentionPopup();
+  autosize();
+  composerInput.focus();
+}
+function closePlusMenu() {
+  if (plusMenuEl) plusMenuEl.hidden = true;
+  if (attachBtnEl) attachBtnEl.setAttribute('aria-expanded', 'false');
+}
+function togglePlusMenu() {
+  if (!plusMenuEl) return;
+  var willOpen = plusMenuEl.hidden;
+  closeMentionPopup();
+  plusMenuEl.hidden = !willOpen;
+  if (plusMeetingBtnEl) plusMeetingBtnEl.hidden = !!currentRoom().results;
+  if (attachBtnEl) attachBtnEl.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
 }
 
 function renderComposerArea() {
-  if (!mentionBarEl) return;
+  if (!meetingBarEl) return;
   var inMeeting = rt.running && rt.kind === 'meeting';
   var chatBusy = rt.running && rt.kind !== 'meeting';
-  var room = currentRoom();
-  var roomTitleShort = clip(room.title || '', 18);
   if (inMeeting) {
-    mentionBarEl.hidden = true;
     meetingBarEl.hidden = false;
     meetingBarEl.innerHTML = '<span class="mb-tag">회의 진행 중</span>' +
-      '<button type="button" class="mb-btn" id="pauseBtn">' + (rt.paused ? '▶ 계속' : '⏸ 일시정지') + '</button>' +
-      '<button type="button" class="mb-btn danger" id="stopBtn">■ 중단</button>';
+      '<button type="button" class="mb-btn" id="pauseBtn">' + (rt.paused ? '계속' : '일시정지') + '</button>' +
+      '<button type="button" class="mb-btn danger" id="stopBtn">중단</button>';
   } else if (ui.meetingMode) {
-    mentionBarEl.hidden = true;
     meetingBarEl.hidden = false;
     meetingBarEl.innerHTML = '<span class="mb-tag">회의 모드</span>' +
       '<span class="mb-label">라운드</span><div class="seg" id="roundsSeg" role="group" aria-label="라운드 수">' +
@@ -1417,8 +1492,7 @@ function renderComposerArea() {
       '<button type="button" class="mb-off" id="meetingOff">끄기</button>';
   } else {
     meetingBarEl.hidden = true;
-    mentionBarEl.hidden = false;
-    renderMentionBar();
+    meetingBarEl.innerHTML = '';
   }
   if (inMeeting) {
     composerInput.placeholder = '메시지 입력';
@@ -3050,7 +3124,6 @@ function renderSettings() {
 
 function refreshMemberUI(id) {
   renderHeader();
-  if (!mentionBarEl.hidden) renderMentionBar();
   if (!currentRoom().messages.length) renderStream();
 }
 
@@ -3152,17 +3225,23 @@ function bindEvents() {
   });
 
 
-  /* 멘션 바 · 회의 바 */
-  mentionBarEl.addEventListener('click', function (e) {
-    var b = e.target.closest ? e.target.closest('button') : null;
-    if (!b) return;
-    if (b.id === 'meetingToggle') {
-      ui.meetingMode = true;
-      renderComposerArea();
-      composerInput.focus();
-      return;
-    }
-    if (b.hasAttribute('data-mention')) insertMentionById(b.getAttribute('data-mention'));
+  /* ＋ 메뉴 · @ 멘션 자동완성 · 회의 바 */
+  if (attachBtnEl) attachBtnEl.addEventListener('click', function (e) { e.stopPropagation(); togglePlusMenu(); });
+  if (plusFileBtnEl) plusFileBtnEl.addEventListener('click', function () { closePlusMenu(); if (attachInputEl) attachInputEl.click(); });
+  if (plusMeetingBtnEl) plusMeetingBtnEl.addEventListener('click', function () {
+    closePlusMenu();
+    if (currentRoom().results) { toast('회의 모드는 AI 회의실이나 주제 방에서 써 주세요.'); return; }
+    ui.meetingMode = true; renderComposerArea(); composerInput.focus();
+  });
+  if (mentionPopupEl) {
+    mentionPopupEl.addEventListener('mousedown', function (e) { e.preventDefault(); });
+    mentionPopupEl.addEventListener('click', function (e) {
+      var b = e.target.closest ? e.target.closest('[data-mid]') : null;
+      if (b) selectMentionById(b.getAttribute('data-mid'));
+    });
+  }
+  document.addEventListener('click', function (e) {
+    if (plusMenuEl && !plusMenuEl.hidden && !(e.target.closest && (e.target.closest('#plusMenu') || e.target.closest('#attachBtn')))) closePlusMenu();
   });
   meetingBarEl.addEventListener('click', function (e) {
     var b = e.target.closest ? e.target.closest('button') : null;
@@ -3233,8 +3312,17 @@ function bindEvents() {
 
   /* 컴포저 */
   sendBtnEl.addEventListener('click', primaryAction);
-  composerInput.addEventListener('input', autosize);
+  composerInput.addEventListener('input', function () { autosize(); updateMentionPopup(); });
+  composerInput.addEventListener('click', function () { updateMentionPopup(); });
+  composerInput.addEventListener('blur', function () { setTimeout(function () { closeMentionPopup(); }, 150); });
   composerInput.addEventListener('keydown', function (e) {
+    if (mentionState.open) {
+      var cands = mentionCandidates(mentionState.query);
+      if (e.key === 'ArrowDown') { e.preventDefault(); mentionState.index = (mentionState.index + 1) % Math.max(1, cands.length); renderMentionPopup(); return; }
+      if (e.key === 'ArrowUp') { e.preventDefault(); mentionState.index = (mentionState.index - 1 + cands.length) % Math.max(1, cands.length); renderMentionPopup(); return; }
+      if ((e.key === 'Enter' || e.key === 'Tab') && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); if (cands[mentionState.index]) selectMentionById(cands[mentionState.index].id); return; }
+      if (e.key === 'Escape') { e.preventDefault(); closeMentionPopup(); return; }
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
       e.preventDefault();
       primaryAction();
@@ -3418,7 +3506,11 @@ function init() {
     fetchSharedMessages: fetchSharedMessages,
     postSharedMessage: postSharedMessage,
     stopRunning: stopRunning,
-    insertMentionById: insertMentionById
+    insertMentionById: insertMentionById,
+    selectMentionById: selectMentionById,
+    mentionCandidates: mentionCandidates,
+    togglePlusMenu: togglePlusMenu,
+    closePlusMenu: closePlusMenu
   };
 }
 
