@@ -15,7 +15,7 @@
 <meta name="apple-mobile-web-app-title" content="채팅">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-<link rel="stylesheet" href="style.css?v=6.1">
+<link rel="stylesheet" href="style.css?v=6.2">
 </head>
 <body>
 <div class="app" id="app">
@@ -25,6 +25,7 @@
       <div class="side-title">채팅</div>
       <button type="button" class="icon-btn" data-open-settings aria-label="설정" title="설정"><svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l1.7-1.3-2-3.4-2 .8a7.7 7.7 0 0 0-2.6-1.5L14.2 2h-4.4l-.3 2.1a7.7 7.7 0 0 0-2.6 1.5l-2-.8-2 3.4 1.7 1.3a7.6 7.6 0 0 0 0 3l-1.7 1.3 2 3.4 2-.8a7.7 7.7 0 0 0 2.6 1.5l.3 2.1h4.4l.3-2.1a7.7 7.7 0 0 0 2.6-1.5l2 .8 2-3.4-1.7-1.3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></button>
     </div>
+    <div class="side-search"><input type="search" id="sideSearchInput" placeholder="채팅방 검색" autocomplete="off" aria-label="채팅방 검색"></div>
     <div class="side-list" id="roomList" role="list"></div>
     <div class="side-foot">
       <button type="button" class="new-room-btn" id="newRoomBtn">＋ 새 채팅방</button>
@@ -40,11 +41,21 @@
         <div class="status-line" id="statusLine"></div>
       </div>
       <div class="header-right">
+        <button type="button" class="icon-btn" id="searchBtn" aria-label="대화 내용 검색" title="검색"><svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 16l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
         <button type="button" class="icon-btn" id="drawerBtn" aria-label="자료함" title="자료함"><svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
         <button type="button" class="icon-btn" id="headerClearBtn" aria-label="현재 방 비우기" title="현재 방 비우기"><svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M9 7V5h6v2M7 7l1 12h8l1-12M10 11v5M14 11v5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <button type="button" class="icon-btn" data-open-settings aria-label="설정" title="설정"><svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l1.7-1.3-2-3.4-2 .8a7.7 7.7 0 0 0-2.6-1.5L14.2 2h-4.4l-.3 2.1a7.7 7.7 0 0 0-2.6 1.5l-2-.8-2 3.4 1.7 1.3a7.6 7.6 0 0 0 0 3l-1.7 1.3 2 3.4 2-.8a7.7 7.7 0 0 0 2.6 1.5l.3 2.1h4.4l.3-2.1a7.7 7.7 0 0 0 2.6-1.5l2 .8 2-3.4-1.7-1.3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></button>
       </div>
     </header>
+
+    <!-- 대화 내용 검색 바 -->
+    <div class="search-bar" id="searchBar" hidden>
+      <input type="search" id="searchInput" placeholder="대화 내용 검색" autocomplete="off" enterkeyhint="search" aria-label="대화 내용 검색">
+      <span class="search-count" id="searchCount">0/0</span>
+      <button type="button" class="search-btn" id="searchPrev" aria-label="이전 검색 결과" title="이전"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6M6 12l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <button type="button" class="search-btn" id="searchNext" aria-label="다음 검색 결과" title="다음"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v13M6 12l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <button type="button" class="search-btn" id="searchClose" aria-label="검색 닫기" title="검색 닫기">✕</button>
+    </div>
 
     <div class="chat-area">
       <section class="stream" id="stream" aria-label="대화">
@@ -170,6 +181,6 @@
 <input type="file" id="importFile" accept="application/json,.json" hidden>
 <input type="file" id="attachInput" accept="image/*,application/pdf,.doc,.docx,.hwp,.hwpx,.xls,.xlsx,.ppt,.pptx,.zip,.txt,.md,.csv,.json" multiple hidden>
 
-<script src="app.js?v=6.1" defer></script>
+<script src="app.js?v=6.2" defer></script>
 </body>
 </html>

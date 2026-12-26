@@ -16,7 +16,7 @@
  * ============================================================ */
 
 var LS_KEY = 'ai-war-room:v1';
-var APP_VERSION = '6.1.0';
+var APP_VERSION = '6.2.0';
 var API_BASE = 'https://ai-war-room-api.vercel.app';
 
 var ORDER1 = ['jarvis', 'gemini', 'friday', 'pickle'];
@@ -457,7 +457,7 @@ function roomHistory(room) {
 
 var state = loadState();
 var rt = { running: false, paused: false, runId: 0, kind: null, typingMember: null, queuedNotes: [], resolvers: [], inflight: null };
-var ui = { meetingMode: false, drawer: { tab: 'links', scope: 'room' } };
+var ui = { meetingMode: false, drawer: { tab: 'links', scope: 'room' }, sideQuery: '' };
 
 function loadState() {
   var raw = null;
@@ -1037,6 +1037,7 @@ var statusLineEl, avatarStackEl, memberCountEl, roomListEl, roomHeadingTextEl, n
 var settingsDrawerEl, settingsScrimEl;
 var newRoomScrimEl, toastEl, modalScrimEl, day;
 var drawerSheetEl, drawerScrimEl, drawerBodyEl, drawerBtnEl, attachInputEl, attachBtnEl;
+var searchBtnEl, searchBarEl, searchInputEl, searchCountEl, sideSearchInputEl;
 
 function cacheEls() {
   streamEl = $('#stream');
@@ -1065,6 +1066,11 @@ function cacheEls() {
   drawerBtnEl = $('#drawerBtn');
   attachInputEl = $('#attachInput');
   attachBtnEl = $('#attachBtn');
+  searchBtnEl = $('#searchBtn');
+  searchBarEl = $('#searchBar');
+  searchInputEl = $('#searchInput');
+  searchCountEl = $('#searchCount');
+  sideSearchInputEl = $('#sideSearchInput');
   toastEl = $('#toast');
   modalScrimEl = $('#confirmScrim');
 }
@@ -1357,6 +1363,7 @@ function renderStream(opts) {
     if (opts.forceBottom || near) { streamEl.scrollTop = streamEl.scrollHeight; hideNewMsgPill(); }
     else streamEl.scrollTop = prevTop;
     markRead(room.id);
+    if (searchState.open) applySearchHighlights(false);
     return;
   }
   var html = buildStreamHtml(room);
@@ -1371,6 +1378,7 @@ function renderStream(opts) {
   if (opts.forceBottom || near) { streamEl.scrollTop = streamEl.scrollHeight; hideNewMsgPill(); }
   else { streamEl.scrollTop = prevTop; if (opts.incoming) showNewMsgPill(); }
   markRead(room.id);
+  if (searchState.open) applySearchHighlights(false);
 }
 
 function scrollToBottom(smooth) {
@@ -1472,6 +1480,96 @@ function togglePlusMenu() {
   if (attachBtnEl) attachBtnEl.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
 }
 
+/* ---------- 대화 내용 검색 (헤더 돋보기) — 현재 방 메시지에서 글·파일명·보낸 사람 이름 매칭 ---------- */
+var searchState = { open: false, query: '', matches: [], index: 0 };
+
+function highlightInElement(root, query, marks) {
+  var q = String(query || '').toLowerCase();
+  if (!q || !root) return;
+  var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null, false);
+  var nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  nodes.forEach(function (node) {
+    var text = node.nodeValue || '';
+    var low = text.toLowerCase();
+    if (low.indexOf(q) === -1) return;
+    var frag = document.createDocumentFragment();
+    var pos = 0;
+    while (true) {
+      var i = low.indexOf(q, pos);
+      if (i === -1) { if (pos < text.length) frag.appendChild(document.createTextNode(text.slice(pos))); break; }
+      if (i > pos) frag.appendChild(document.createTextNode(text.slice(pos, i)));
+      var mk = document.createElement('mark');
+      mk.className = 'hl';
+      mk.textContent = text.slice(i, i + q.length);
+      frag.appendChild(mk);
+      marks.push(mk);
+      pos = i + q.length;
+    }
+    node.parentNode.replaceChild(frag, node);
+  });
+}
+function updateSearchCount() {
+  if (!searchCountEl) return;
+  var n = (searchState.matches || []).length;
+  searchCountEl.textContent = n ? ((searchState.index + 1) + '/' + n) : '0/0';
+}
+function focusSearchMatch() {
+  var ms = searchState.matches || [];
+  for (var i = 0; i < ms.length; i++) ms[i].classList.remove('cur');
+  if (!ms.length) { updateSearchCount(); return; }
+  if (searchState.index < 0) searchState.index = ms.length - 1;
+  if (searchState.index >= ms.length) searchState.index = 0;
+  var el = ms[searchState.index];
+  el.classList.add('cur');
+  try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { try { el.scrollIntoView(); } catch (e2) {} }
+  updateSearchCount();
+}
+function applySearchHighlights(jump) {
+  searchState.matches = [];
+  if (!searchState.open || !searchState.query) { updateSearchCount(); return; }
+  var marks = [];
+  if (streamInnerEl) {
+    var bubbles = streamInnerEl.querySelectorAll('.bubble');
+    for (var bi = 0; bi < bubbles.length; bi++) highlightInElement(bubbles[bi], searchState.query, marks);
+  }
+  searchState.matches = marks;
+  if (searchState.index >= marks.length) searchState.index = 0;
+  if (!marks.length) { updateSearchCount(); return; }
+  if (jump) focusSearchMatch();
+  else { if (marks[searchState.index]) marks[searchState.index].classList.add('cur'); updateSearchCount(); }
+}
+function openSearch() {
+  searchState.open = true;
+  if (searchBarEl) searchBarEl.hidden = false;
+  if (searchBtnEl) searchBtnEl.classList.add('on');
+  renderStream();
+  applySearchHighlights(false);
+  if (searchInputEl) { searchInputEl.focus(); searchInputEl.select(); }
+}
+function closeSearch() {
+  if (!searchState.open && !searchState.query) return;
+  searchState.open = false; searchState.query = ''; searchState.index = 0; searchState.matches = [];
+  if (searchBarEl) searchBarEl.hidden = true;
+  if (searchInputEl) searchInputEl.value = '';
+  if (searchBtnEl) searchBtnEl.classList.remove('on');
+  updateSearchCount();
+  renderStream();
+}
+function onSearchInput() {
+  var q = String((searchInputEl && searchInputEl.value) || '');
+  searchState.query = q;
+  searchState.index = 0;
+  renderStream();
+  applySearchHighlights(!!q);
+}
+function stepSearch(delta) {
+  var ms = searchState.matches || [];
+  if (!ms.length) return;
+  searchState.index = (searchState.index + delta + ms.length) % ms.length;
+  focusSearchMatch();
+}
+
 function renderComposerArea() {
   if (!meetingBarEl) return;
   var inMeeting = rt.running && rt.kind === 'meeting';
@@ -1544,7 +1642,12 @@ function roomAvatarHtml(r) {
 function renderRooms() {
   if (!roomListEl) return;
   var html = '';
+  var sideQ = normAuthorName(ui.sideQuery || '');
+  var shown = 0;
   state.rooms.forEach(function (r) {
+    var previewForFilter = lastPreviewText(r) || '';
+    if (sideQ && normAuthorName((r.title || '') + ' ' + previewForFilter).indexOf(sideQ) === -1) return;
+    shown++;
     var active = r.id === state.currentRoomId ? ' active' : '';
     var preview = lastPreviewText(r);
     var ts = lastMessageTime(r);
@@ -1564,6 +1667,7 @@ function renderRooms() {
       '</span>' + acts +
       '</div>';
   });
+  if (!shown) html += '<div class="dempty">검색 결과가 없어요.</div>';
   roomListEl.innerHTML = html;
   if (headerClearBtnEl) headerClearBtnEl.disabled = !!currentRoom().results;
   var clearBtn = $('#clearRoomBtn');
@@ -2205,6 +2309,7 @@ function submitRoomModal() {
 
 function openTopicRoom(title) {
   if (rt.running) { toast('답을 준비하고 있어요. 끝난 뒤에 새 방을 만들 수 있어요.'); return null; }
+  if (searchState.open) closeSearch();
   var room = makeTopicRoom(title);
   state.currentRoomId = room.id;
   state.lastReadAt[room.id] = Date.now();
@@ -2226,6 +2331,7 @@ function switchRoom(id) {
   if (!r) return;
   if (id !== state.currentRoomId) {
     if (rt.running) { toast('답을 준비하고 있어요. 끝난 뒤에 방을 옮길 수 있어요.'); return; }
+    if (searchState.open) closeSearch();
     state.currentRoomId = id;
     ui.meetingMode = false;
   }
@@ -3307,6 +3413,22 @@ function bindEvents() {
   streamEl.addEventListener('scroll', function () { if (isNearBottom()) hideNewMsgPill(); });
   if (newMsgPillEl) newMsgPillEl.addEventListener('click', function () { scrollToBottom(true); });
 
+  /* 대화 내용 검색 (🔍) */
+  if (searchBtnEl) searchBtnEl.addEventListener('click', function () { if (searchState.open) closeSearch(); else openSearch(); });
+  var searchPrevBtn = $('#searchPrev'), searchNextBtn = $('#searchNext'), searchCloseBtn = $('#searchClose');
+  if (searchPrevBtn) searchPrevBtn.addEventListener('click', function () { stepSearch(-1); });
+  if (searchNextBtn) searchNextBtn.addEventListener('click', function () { stepSearch(1); });
+  if (searchCloseBtn) searchCloseBtn.addEventListener('click', closeSearch);
+  if (searchInputEl) {
+    searchInputEl.addEventListener('input', onSearchInput);
+    searchInputEl.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); if (!searchState.query) onSearchInput(); else stepSearch(e.shiftKey ? -1 : 1); return; }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeSearch(); return; }
+    });
+  }
+  /* 채팅 목록 검색 */
+  if (sideSearchInputEl) sideSearchInputEl.addEventListener('input', function () { ui.sideQuery = sideSearchInputEl.value || ''; renderRooms(); });
+
   /* 컴포저 */
   sendBtnEl.addEventListener('click', primaryAction);
   composerInput.addEventListener('input', function () { autosize(); updateMentionPopup(); });
@@ -3507,7 +3629,12 @@ function init() {
     selectMentionById: selectMentionById,
     mentionCandidates: mentionCandidates,
     togglePlusMenu: togglePlusMenu,
-    closePlusMenu: closePlusMenu
+    closePlusMenu: closePlusMenu,
+    openSearch: openSearch,
+    closeSearch: closeSearch,
+    onSearchInput: onSearchInput,
+    stepSearch: stepSearch,
+    searchState: searchState
   };
 }
 
