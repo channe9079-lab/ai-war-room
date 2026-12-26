@@ -695,7 +695,7 @@ function currentRoom() {
 }
 
 function makeTopicRoom(title) {
-  title = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 40) || '새 단톡방';
+  title = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 40) || '새 채팅방';
   var room = { id: uid(), title: title, topic: title, shared: false, createdAt: Date.now(), updatedAt: Date.now(), messages: [] };
   state.rooms.splice(2, 0, room); /* [결과물, AI 회의실] 뒤에 주제 방 */
   return room;
@@ -1126,7 +1126,7 @@ function renderHeader() {
   var room = currentRoom();
   var isResults = !!room.results;
   memberCountEl.textContent = isResults ? '' : String(state.members.length + 1);
-  if (roomHeadingTextEl) roomHeadingTextEl.textContent = (room && room.title) ? room.title : '새 단톡방';
+  if (roomHeadingTextEl) roomHeadingTextEl.textContent = (room && room.title) ? room.title : '새 채팅방';
   statusLineEl.innerHTML = state.members.map(function (m) {
     var pm = presenceMeta(m.id);
     return '<span class="st st-' + pm.cls + '" data-presence="' + presenceOf(m.id) + '">' + esc(m.name) + ' · ' + pm.label + '</span>';
@@ -1556,7 +1556,7 @@ function renderRooms() {
     html += '<div class="room-item' + active + '" role="button" tabindex="0" data-room-id="' + esc(r.id) + '">' +
       roomAvatarHtml(r) +
       '<span class="room-info">' +
-        '<span class="room-top"><span class="room-name">' + esc(r.title || '새 단톡방') + '</span>' +
+        '<span class="room-top"><span class="room-name">' + esc(r.title || '새 채팅방') + '</span>' +
         '<span class="room-time">' + (ts ? fmtRoomListTime(ts) : '') + '</span></span>' +
         '<span class="room-bottom"><span class="room-sub">' + esc(clip(preview, 70)) + '</span>' +
         (unread ? '<span class="unread-badge" aria-label="안 읽은 메시지 ' + unread + '개">' + (unread > 99 ? '99+' : unread) + '</span>' : '') +
@@ -2158,20 +2158,17 @@ function openRoomModal(mode, roomId) {
   roomModalTargetId = roomId || null;
   var input = $('#newRoomInput');
   var titleEl = $('#newRoomTitle');
-  var descEl = $('#newRoomDesc');
   var okBtn = $('#newRoomOk');
   if (!newRoomScrimEl || !input) return;
   if (roomModalMode === 'rename') {
     var r = findRoom(roomId);
     if (!r || r.shared) return;
-    titleEl.textContent = '단톡방 이름 바꾸기';
-    descEl.textContent = '새 주제(이름)를 입력해 주세요. 이 방의 AI들은 바뀐 주제를 기억해요.';
-    okBtn.textContent = '저장';
+    titleEl.textContent = '채팅방 이름 바꾸기';
+    okBtn.textContent = '확인';
     input.value = r.title || '';
   } else {
-    titleEl.textContent = '새 단톡방 만들기';
-    descEl.textContent = '이 방에서 다룰 주제를 적어 주세요. 이 방의 AI들은 이 주제 맥락으로 답해요.';
-    okBtn.textContent = '만들기';
+    titleEl.textContent = '새 채팅방';
+    okBtn.textContent = '확인';
     input.value = '';
   }
   newRoomScrimEl.hidden = false;
@@ -2190,7 +2187,7 @@ function closeRoomModal() {
 function submitRoomModal() {
   var input = $('#newRoomInput');
   var val = String((input && input.value) || '').replace(/\s+/g, ' ').trim().slice(0, 40);
-  if (!val) { toast('주제를 입력해 주세요.'); if (input) input.focus(); return; }
+  if (!val) { toast('채팅방 이름을 입력해 주세요.'); if (input) input.focus(); return; }
   if (roomModalMode === 'rename') {
     var r = findRoom(roomModalTargetId);
     if (r && !r.shared) {
@@ -2216,7 +2213,7 @@ function openTopicRoom(title) {
   if (isMobileView()) document.body.classList.add('room-open');
   renderAll(); refreshPresenceUI(true);
   composerInput.focus();
-  toast('‘' + room.title + '’ 단톡방을 만들었어요 — 이 주제로 대화를 시작해 보세요.');
+  toast('‘' + room.title + '’ 채팅방을 만들었어요.');
   return room;
 }
 
@@ -2245,14 +2242,14 @@ function deleteRoom(id) {
   if (r.results) { toast('결과물 방은 삭제할 수 없어요.'); return; }
   if (r.shared) { toast('AI 회의실은 삭제할 수 없어요. 대화만 화면에서 숨기려면 설정의 방 비우기를 써 주세요.'); return; }
   if (rt.running) { toast('답을 준비하고 있어요. 끝난 뒤에 삭제할 수 있어요.'); return; }
-  askConfirm('단톡방을 삭제할까요?', '‘' + r.title + '’ 방과 이 방의 대화 기록이 이 브라우저에서 지워집니다.', '삭제').then(function (ok) {
+  askConfirm('채팅방을 삭제할까요?', '‘' + r.title + '’ 채팅방과 대화 기록이 이 브라우저에서 지워집니다.', '삭제').then(function (ok) {
     if (!ok) return;
     var idx = state.rooms.indexOf(r);
     if (idx !== -1) state.rooms.splice(idx, 1);
     if (state.currentRoomId === r.id) state.currentRoomId = RESULTS_ROOM_ID;
     saveState();
     renderAll(); refreshPresenceUI(true);
-    toast('‘' + r.title + '’ 방을 삭제했어요.');
+    toast('‘' + r.title + '’ 채팅방을 삭제했어요.');
   });
 }
 
@@ -2803,9 +2800,9 @@ function renderDrawer() {
   var memos = (state.memos || []).slice().sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
   var html3 = '<div class="dform">' +
     '<label class="dlabel" for="memoTitle">제목 <span>(선택)</span></label>' +
-    '<input type="text" id="memoTitle" class="dinput" maxlength="60" placeholder="예: KPR Figma 수정본" autocomplete="off">' +
+    '<input type="text" id="memoTitle" class="dinput" maxlength="60" placeholder="메모 제목" autocomplete="off">' +
     '<label class="dlabel" for="memoText">링크(URL) 또는 메모</label>' +
-    '<textarea id="memoText" class="dinput dtextarea" rows="3" placeholder="https://... 또는 메모 내용을 적어 주세요"></textarea>' +
+    '<textarea id="memoText" class="dinput dtextarea" rows="3" placeholder="링크 또는 메모"></textarea>' +
     '<button type="button" class="dbtn y dsubmit" data-dact="memo-add">＋ 자료함에 저장</button>' +
     '<p class="dnote">메모·링크는 이 브라우저에만 저장돼요. 파일은 대화창 왼쪽 ＋ 버튼으로 올려 공유할 수 있어요(한 파일 8MB까지).</p>' +
     '</div>';
@@ -3200,7 +3197,7 @@ function bindEvents() {
     }
   });
 
-  /* 새 단톡방 모달 */
+  /* 새 채팅방 모달 */
   if (newRoomScrimEl) {
     $('#newRoomOk').addEventListener('click', submitRoomModal);
     $('#newRoomCancel').addEventListener('click', closeRoomModal);

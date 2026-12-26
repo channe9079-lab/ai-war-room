@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#B2C7D9">
-<meta name="description" content="결과물 방과 AI 회의실로 나뉜 AI 팀 단톡방 웹앱.">
+<meta name="description" content="결과물 방과 AI 회의실로 나뉜 AI 채팅 앱.">
 <title>채팅</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/svg+xml" href="icon.svg">
@@ -12,7 +12,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="AI 팀 단톡방">
+<meta name="apple-mobile-web-app-title" content="채팅">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <link rel="stylesheet" href="style.css?v=6.1">
@@ -27,7 +27,7 @@
     </div>
     <div class="side-list" id="roomList" role="list"></div>
     <div class="side-foot">
-      <button type="button" class="new-room-btn" id="newRoomBtn">＋ 새 단톡방</button>
+      <button type="button" class="new-room-btn" id="newRoomBtn">＋ 새 채팅방</button>
     </div>
   </aside>
 
@@ -154,15 +154,14 @@
   </div>
 </div>
 
-<!-- 새 단톡방 · 이름 바꾸기 모달 -->
+<!-- 새 채팅방 · 이름 바꾸기 모달 -->
 <div class="modal-scrim" id="newRoomScrim" hidden>
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="newRoomTitle" aria-describedby="newRoomDesc">
-    <h3 id="newRoomTitle">새 단톡방 만들기</h3>
-    <p id="newRoomDesc">이 방에서 다룰 주제를 적어 주세요. 이 방의 AI들은 이 주제 맥락으로 답해요.</p>
-    <input type="text" class="modal-input" id="newRoomInput" maxlength="40" placeholder="예: 《홀》 북트레일러 피드백" autocomplete="off" enterkeyhint="done" aria-label="단톡방 주제">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="newRoomTitle">
+    <h3 id="newRoomTitle">새 채팅방</h3>
+    <input type="text" class="modal-input" id="newRoomInput" maxlength="40" placeholder="채팅방 이름" autocomplete="off" enterkeyhint="done" aria-label="채팅방 이름">
     <div class="modal-actions">
       <button type="button" class="btn" id="newRoomCancel">취소</button>
-      <button type="button" class="btn primary-y" id="newRoomOk">만들기</button>
+      <button type="button" class="btn primary-y" id="newRoomOk">확인</button>
     </div>
   </div>
 </div>
