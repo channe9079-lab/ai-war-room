@@ -1,7 +1,7 @@
 'use strict';
 
 /* ============================================================
- * AI 팀 단톡방 — 카카오톡 UX · 결과물 방 · AI 회의실 버전 (v6 · 이름 호출 대상 자동 인식 v6.7 · 1:1 방 기록 연동·첨부 걸어 보내기 v6.8)
+ * AI 팀 단톡방 — 카카오톡 UX · 결과물 방 · AI 회의실 버전 (v6 · 이름 호출 대상 자동 인식 v6.7 · 1:1 방 기록 연동·첨부 걸어 보내기 v6.8 · 기본 호출 팀장 자비스 단독 v6.9)
  *  - 방 3종: 📋 결과물(id results, 기본 시작 방) / 💬 AI 회의실(id shared) / ＋ 새 단톡방(주제 방)
  *    · 결과물 : 병찬 님이 결과물 방에서 보낸 지시(+그 직접 답) · 서버 공용 기록에서 결과 태그/완료 보고를
  *      만족하는 최종 결과만 · 회의실에서 '결과물로 보내기'로 이 브라우저에 찍어 둔 핀(pin)
@@ -16,7 +16,7 @@
  * ============================================================ */
 
 var LS_KEY = 'ai-war-room:v1';
-var APP_VERSION = '6.8.0';
+var APP_VERSION = '6.9.0';
 var API_BASE = 'https://ai-war-room-api.vercel.app';
 
 var ORDER1 = ['jarvis', 'gemini', 'friday', 'pickle'];
@@ -328,6 +328,25 @@ function pairRoomById(id) {
   }
   return null;
 }
+/* v6.9: 서버의 주제 방 행을 이 브라우저의 그 주제 방(또는 1:1 방)에도 병합한다.
+   1:1 방 라우팅(pairRoomIdOfRow)과 같은 방식 — AI 회의실·결과물 방에는 넣지 않는다. */
+function routedRoomById(id) {
+  if (!id || id === TOPIC_HIDDEN_ROOM) return null;
+  var rooms = (state && state.rooms) || [];
+  for (var i = 0; i < rooms.length; i++) {
+    var r = rooms[i];
+    if (r && r.id === id && !r.shared && !r.results) return r;
+  }
+  return null;
+}
+function routeTopicRow(row, roomId) {
+  if (!row || typeof row.seq !== 'number') return false;
+  var target = routedRoomById(roomId);
+  if (!target) return false;
+  /* 내 화면에서 비운 구간(clearedBeforeSeq)은 되살리지 않는다. */
+  if (row.seq <= (target.clearedBeforeSeq || 0)) return false;
+  return mergeServerMessages([row], target);
+}
 /* 이 서버 행이 어느 1:1 방의 기록인지: row.room 필드 · [1:1 방: …] · [단톡방 주제: …](1:1 방 이름) */
 function pairRoomIdOfRow(row) {
   if (!row) return '';
@@ -413,6 +432,8 @@ function mergeServerMessages(rows, room) {
       if (isTopicUserRow) {
         state.topicRowSeqs[key] = topicRoomId;
         changed = true; /* 이 브라우저에 그 주제 방이 있으면 그 방 소유로, 없으면 숨김 처리 */
+        /* v6.9: 이 브라우저에 그 주제 방이 있으면 서버 행을 그 방에도 병합한다(안읽음 배지·동기화). */
+        if (routeTopicRow(row, topicRoomId)) changed = true;
         return;
       }
       /* 주제 방 질문 뒤에 이어지는 멤버 답(같은 묶음)도 공용 방에 넣지 않는다. */
@@ -425,6 +446,8 @@ function mergeServerMessages(rows, room) {
         if (anchorPairRoom && anchorPairRoom.id !== room.id) {
           if (mergeServerMessages([row], anchorPairRoom)) changed = true;
         }
+        /* v6.9: 주제 방 대화의 답이면 이 브라우저의 그 주제 방에도 넣는다. */
+        if (!anchorPairRoom && routeTopicRow(row, anchorRoomId)) changed = true;
         return;
       }
       if (row.seq <= (state.clearedBeforeSeq || 0)) return; /* 내 화면에서 숨긴 구간 */
@@ -447,7 +470,13 @@ function mergeServerMessages(rows, room) {
       var prev = room.messages[idx];
       /* 답을 기다리던 pending 행이 실제 답(sent)으로 바뀌는 순간 = 멤버가 방금 활동한 증거 */
       if (msg.type === 'speech' && row.status === 'sent' && prev && prev.pendingQuestionId && !msg.pendingQuestionId) {
-        noteActivity(msg.memberId, Date.now());
+        var ansAt = Date.now();
+        noteActivity(msg.memberId, ansAt);
+        /* v6.9: 답이 도착한 시각을 메시지 시각으로 — 사이드바 최신 대화·정렬·안읽음 배지가 실제 답 도착 순서를 따른다. */
+        msg.answeredAt = ansAt; msg.time = ansAt;
+      } else if (msg.type === 'speech' && prev && prev.answeredAt && !msg.pendingQuestionId) {
+        /* 이미 답이 기록된 버블을 서버 행으로 다시 맞출 때는 도착 시각을 유지한다. */
+        msg.answeredAt = prev.answeredAt; msg.time = prev.answeredAt;
       }
       msg.id = prev.id;
       if (JSON.stringify(prev) !== JSON.stringify(msg)) { changed = true; room.messages[idx] = msg; }
@@ -458,11 +487,8 @@ function mergeServerMessages(rows, room) {
       if (msg.type === 'speech' && row.status === 'sent' && msg.time) noteActivity(msg.memberId, msg.time);
     }
   });
-  room.messages.sort(function (a, b) {
-    var ka = typeof a.seq === 'number' ? a.seq : (typeof a.afterSeq === 'number' ? a.afterSeq + 0.5 : 0);
-    var kb = typeof b.seq === 'number' ? b.seq : (typeof b.afterSeq === 'number' ? b.afterSeq + 0.5 : 0);
-    return ka - kb;
-  });
+  /* v6.9: 배열 순서가 아니라 실제 대화 시각(답 도착 시각 answeredAt || time) → seq 순으로 정렬한다. */
+  room.messages.sort(compareRoomMessages);
   if (changed) room.updatedAt = Date.now();
   return changed;
 }
@@ -533,12 +559,18 @@ function pollPendingAnswers() {
       if (a.status !== 'answered' || !a.reply) return;
       pending.forEach(function (m) {
         if (m.pendingQuestionId === a.id) {
-          m.text = a.reply; m.source = 'api'; delete m.pendingQuestionId; changed = true;
-          noteActivity(m.memberId, Date.now());
+          var now = Date.now();
+          m.text = a.reply; m.source = 'api'; delete m.pendingQuestionId;
+          /* v6.9: 답이 도착한 시각을 메시지 시각(answeredAt·time)으로 기록 —
+             사이드바 최신 대화·시각·정렬·안읽음 배지가 실제 답 도착 순서를 따른다. */
+          m.answeredAt = now; m.time = now;
+          changed = true;
+          noteActivity(m.memberId, now);
         }
       });
     });
     if (changed) {
+      (state.rooms || []).forEach(sortRoomMessages);
       saveState();
       renderStream(); renderRooms(); renderHeader();
       refreshPresenceUI(true);
@@ -628,6 +660,8 @@ function loadState() {
       shared: false,
       createdAt: (typeof r.createdAt === 'number') ? r.createdAt : now,
       updatedAt: (typeof r.updatedAt === 'number') ? r.updatedAt : now,
+      /* v6.9: 내 화면에서 비운 주제 방 구간(서버 행 다시 병합 방지) */
+      clearedBeforeSeq: (typeof r.clearedBeforeSeq === 'number' && r.clearedBeforeSeq > 0) ? Math.floor(r.clearedBeforeSeq) : 0,
       messages: msgs
     });
   });
@@ -766,6 +800,7 @@ function saveState() {
           id: r.id, title: r.title, topic: r.topic, shared: !!r.shared,
           pair: r.pair ? r.pair.slice() : undefined, pairRoom: !!r.pairRoom,
           createdAt: r.createdAt, updatedAt: r.updatedAt,
+          clearedBeforeSeq: r.clearedBeforeSeq || undefined,
           messages: r.shared ? [] : (r.messages || []).map(function (m) {
             var c = {};
             for (var k in m) { if (Object.prototype.hasOwnProperty.call(m, k)) c[k] = m[k]; }
@@ -1017,10 +1052,56 @@ function unreadCount(room) {
   (room.messages || []).forEach(function (m) {
     if (!m || (m.type !== 'user' && m.type !== 'speech')) return;
     if (m.mine) return;
-    var t = m.time || 0;
+    var t = messageTimeOf(m);
     if (t > since) n++;
   });
   return n;
+}
+/* ---------- v6.9: 메시지 표시 시각 · 정렬 · 사이드바 최신 메시지 ----------
+   - 답을 기다리던 대기 말풍선(pending)은 답이 오면 같은 버블이 실제 답으로 바뀐다.
+   - 그때 답이 도착한 시각(answeredAt)을 메시지 시각으로 삼아, 사이드바 미리보기·시각·
+     안읽음 배지·방 안 정렬이 모두 ‘실제 대화가 오간 순서’를 따르게 한다. */
+function isPlaceholderMessage(m) {
+  if (!m) return false;
+  if (m.pendingQuestionId) return true;
+  if (m.type === 'speech' && m.source === 'offline') return true; /* ‘연결 전이에요.’ 같은 상태 말풍선 */
+  return m.type === 'speech' && /^답을 기다리고 있어요/.test(String(m.text || ''));
+}
+function messageTimeOf(m) {
+  if (!m) return 0;
+  if (typeof m.answeredAt === 'number' && isFinite(m.answeredAt)) return m.answeredAt;
+  if (typeof m.time === 'number' && isFinite(m.time)) return m.time;
+  return 0;
+}
+function messageSeqOf(m) {
+  if (!m) return 0;
+  if (typeof m.seq === 'number' && isFinite(m.seq)) return m.seq;
+  if (typeof m.afterSeq === 'number' && isFinite(m.afterSeq)) return m.afterSeq + 0.5;
+  return 0;
+}
+function compareRoomMessages(a, b) {
+  var ta = messageTimeOf(a), tb = messageTimeOf(b);
+  if (ta !== tb) return ta - tb;
+  return messageSeqOf(a) - messageSeqOf(b);
+}
+function sortRoomMessages(room) {
+  if (room && Array.isArray(room.messages)) room.messages.sort(compareRoomMessages);
+}
+/* 사이드바 미리보기·시각이 참조하는 ‘실제 표시 가능한 최신 메시지’.
+   - 대화 메시지(user·speech·conclusion)만 본다.
+   - 대기 자리표시자는 실제 메시지가 하나라도 있으면 건너뛴다(자리표시자뿐이면 그것을 보여 준다).
+   - 배열 순서가 아니라 시각(answeredAt || time) 오름차순 → 동시각이면 seq 순으로 정렬해 마지막을 고른다. */
+function latestDisplayMessage(room) {
+  var ms = (room && room.messages) || [];
+  var shown = [];
+  for (var i = 0; i < ms.length; i++) {
+    var m = ms[i];
+    if (m && (m.type === 'user' || m.type === 'speech' || m.type === 'conclusion')) shown.push(m);
+  }
+  if (!shown.length) return null;
+  var real = shown.filter(function (m) { return !isPlaceholderMessage(m); });
+  var pool = (real.length ? real : shown).slice().sort(compareRoomMessages);
+  return pool[pool.length - 1] || null;
 }
 
 function memberById(id) {
@@ -1743,10 +1824,9 @@ function renderComposerArea() {
 }
 
 function lastPreviewText(room) {
-  var ms = room.messages || [];
-  for (var i = ms.length - 1; i >= 0; i--) {
-    var m = ms[i];
-    if (!m) continue;
+  /* v6.9: 배열의 마지막 요소가 아니라 실제 표시 가능한 최신 메시지(대기 자리표시자 제외, 시각·seq 정렬)를 본다. */
+  var m = latestDisplayMessage(room);
+  if (m) {
     if (m.type === 'user') return '나: ' + m.text;
     if (m.type === 'speech') return (m.name || '') + ': ' + m.text;
     if (m.type === 'conclusion') return '최종 결론 · ' + ((m.conclusion && m.conclusion.summary) || '');
@@ -1756,6 +1836,9 @@ function lastPreviewText(room) {
   return '빈 방 — 새 대화를 시작해 보세요';
 }
 function lastMessageTime(room) {
+  /* v6.9: 미리보기와 같은 메시지의 시각(응답 도착 시각 answeredAt 우선). */
+  var m = latestDisplayMessage(room);
+  if (m) return messageTimeOf(m);
   var ms = room.messages || [];
   for (var i = ms.length - 1; i >= 0; i--) { if (ms[i] && typeof ms[i].time === 'number') return ms[i].time; }
   return 0;
@@ -1918,6 +2001,16 @@ function parseMentions(text) {
   return { all: all, matched: matched, plain: plain };
 }
 
+/* v6.9: 이름도 @멘션도 없이 이어 말할 때의 기본 호출 대상.
+   - 회의·전체 호출 키워드(회의하자, 회의해, 다 같이, 다같이, 모두, 전원, 전체, 팀 회의)가 있으면 방 전체(['all']).
+   - 1:1(pair) 방은 기존대로 두 멤버.
+   - 주제 방 · AI 회의실(shared) · 결과물(results) 방은 팀장 자비스 단독(['jarvis']) — 팀장과 이어 말하는 흐름. */
+var LEAD_MEMBER_ID = 'jarvis';
+var MEETING_CALL_RE = /(?:회의\s*하자|회의\s*해|다\s*같이|모두|전원|전체(?!적)|팀\s*회의)/;
+function hasMeetingCall(text) {
+  return MEETING_CALL_RE.test(String(text || ''));
+}
+
 function stripMentions(text) {
   var t = String(text || '');
   state.members.forEach(function (m) {
@@ -1975,16 +2068,11 @@ function sendChatMessage(text, attachNote) {
     plainIds = plainIds.filter(function (id) { return room.pair.indexOf(id) !== -1; });
   }
   var usedPlain = !pm.all && !pm.matched.length && plainIds.length > 0;
-  /* 멘션도 이름 호칭도 없으면 AI를 부르지 않는다.
-     공용 방은 서버 공용 기록에 남기고(공간에도 그대로 보인다), 주제별 방은 이 브라우저에만 저장한다. */
-  if (!pm.all && !pm.matched.length && !usedPlain) {
-    if (room.shared) {
-      postSharedMessage(fullText);
-      return;
-    }
-    /* 1:1 방은 멘션이 없으면 그 두 멤버에게만, 주제 방은 방 전체(@모두)에게 묻는다. */
-    if (!isPairRoom) pm.all = true;
-  }
+  /* v6.9: 이름도 @멘션도 없이 이어 말할 때 —
+     회의·전체 호출 키워드가 있으면 방 전체, 1:1 방은 두 멤버,
+     그 외(주제 방 · AI 회의실 · 결과물 방)는 팀장 자비스 단독으로 부른다. */
+  var noCallName = !pm.all && !pm.matched.length && !usedPlain;
+  if (noCallName && !isPairRoom && hasMeetingCall(text)) pm.all = true;
   var clientId = newClientId();
   addMessage(room, { type: 'user', text: fullText, name: myName(), mine: true, clientId: clientId });
   room.updatedAt = Date.now();
@@ -1996,7 +2084,7 @@ function sendChatMessage(text, attachNote) {
 
   var activeIds = state.members.filter(function (m) { return m.active; }).map(function (m) { return m.id; });
   var targets = [];
-  if (isPairRoom && (pm.all || (!pm.matched.length && !usedPlain))) {
+  if (isPairRoom && (pm.all || noCallName)) {
     targets = room.pair.filter(function (id) { return activeIds.indexOf(id) !== -1; });
     if (pm.all && pm.matched.length) {
       pm.matched.forEach(function (id) { if (room.pair.indexOf(id) !== -1 && targets.indexOf(id) === -1) targets.push(id); });
@@ -2010,7 +2098,8 @@ function sendChatMessage(text, attachNote) {
   } else if (pm.all) {
     targets = activeIds.slice();
   } else {
-    var wantedIds = usedPlain ? plainIds : pm.matched;
+    /* v6.9: 이름·@멘션 없이 이어 말하면 팀장 자비스 단독(회의 키워드는 위에서 pm.all 처리). */
+    var wantedIds = noCallName ? [LEAD_MEMBER_ID] : (usedPlain ? plainIds : pm.matched);
     targets = wantedIds.filter(function (id) { return activeIds.indexOf(id) !== -1; });
     if (!targets.length && wantedIds.length) {
       var offNames = wantedIds.map(function (id) { var mm = memberById(id); return mm ? mm.name : id; }).join(', ');
@@ -2193,7 +2282,8 @@ async function runResultsReplies(rawText, targets, clientId, sent, attachNote) {
 /* 결과물 방에서 지시 보내기: 공용 기록에 남기고, 멘션이 있으면 바로 답을 받는다. */
 function sendFromResults(text, rawForMentions, attachNote) {
   var shared = sharedRoom();
-  var pm = parseMentions(typeof rawForMentions === 'string' ? rawForMentions : text);
+  var rawScan = typeof rawForMentions === 'string' ? rawForMentions : text;
+  var pm = parseMentions(rawScan);
   var clientId = newClientId();
   var sent = { id: uid(), clientId: clientId, text: text, name: myName(), time: Date.now(), seq: null };
   state.results.sent.push(sent);
@@ -2203,11 +2293,16 @@ function sendFromResults(text, rawForMentions, attachNote) {
   renderRooms();
   var activeIds = state.members.filter(function (m) { return m.active; }).map(function (m) { return m.id; });
   var targets = [];
+  var hasCallName = pm.all || pm.matched.length > 0 || (pm.plain || []).length > 0;
   if (pm.all) targets = activeIds.slice();
-  else {
-    /* @멘션이 없으면 이름만 부른 호칭(v6.7)으로 대상이 정해진다. */
+  else if (hasCallName) {
+    /* @멘션·이름만 부른 호칭(v6.7)이 있으면 그 멤버에게만. */
     var wantedIds = pm.matched.length ? pm.matched : (pm.plain || []);
     targets = wantedIds.filter(function (id) { return activeIds.indexOf(id) !== -1; });
+  } else {
+    /* v6.9: 이름도 @멘션도 없으면 회의·전체 호출 키워드일 때만 전체, 그 외에는 팀장 자비스 단독. */
+    var defaultIds = hasMeetingCall(rawScan) ? activeIds : [LEAD_MEMBER_ID];
+    targets = defaultIds.filter(function (id) { return activeIds.indexOf(id) !== -1; });
   }
   if (targets.length) {
     targets.sort(function (a, b) { return ORDER1.indexOf(a) - ORDER1.indexOf(b); });
@@ -2591,6 +2686,9 @@ function switchRoom(id) {
   if (id !== state.currentRoomId) {
     if (rt.running) { toast('답을 준비하고 있어요. 끝난 뒤에 방을 옮길 수 있어요.'); return; }
     if (searchState.open) closeSearch();
+    /* v6.9: 떠나는 방은 지금까지 다 본 것으로 표시한다(보고 있던 방에 안읽음이 잘못 남지 않게). */
+    if (!state.lastReadAt) state.lastReadAt = {};
+    state.lastReadAt[state.currentRoomId] = Date.now();
     state.currentRoomId = id;
     ui.meetingMode = false;
   }
@@ -2650,6 +2748,8 @@ function resetRoom() {
     if (rt.running) stopRunning(null);
     room.messages = [];
     room.updatedAt = Date.now();
+    /* v6.9: 서버 주제 방 행이 다시 병합돼 되살아나지 않게, 지금까지의 seq는 비운 것으로 표시한다. */
+    room.clearedBeforeSeq = lastSeq;
     ui.meetingMode = false;
     saveState();
     renderAll(); refreshPresenceUI(true);
@@ -4125,6 +4225,8 @@ function init() {
     deleteRoom: deleteRoom,
     newRoom: newRoom,
     parseMentions: parseMentions,
+    hasMeetingCall: hasMeetingCall,
+    LEAD_MEMBER_ID: LEAD_MEMBER_ID,
     stripMentions: stripMentions,
     pairRoomIdFromLabel: pairRoomIdFromLabel,
     pairRoomIdOfRow: pairRoomIdOfRow,
