@@ -1,7 +1,7 @@
 'use strict';
 
 /* ============================================================
- * AI 팀 단톡방 — 카카오톡 UX · 결과물 방 · AI 회의실 버전 (v6 · 이름 호출 대상 자동 인식 v6.7 · 1:1 방 기록 연동·첨부 걸어 보내기 v6.8 · 기본 호출 팀장 자비스 단독 v6.9 · AI 주제 방 행 라우팅·파일 카드 v7.0 · 설정에 현재 버전 표시 v7.1 · 서버 room·question_id 우선 라우팅·깨진 파일명 표시 v7.2)
+ * AI 팀 단톡방 — 카카오톡 UX · 결과물 방 · AI 회의실 버전 (v6 · 이름 호출 대상 자동 인식 v6.7 · 1:1 방 기록 연동·첨부 걸어 보내기 v6.8 · 기본 호출 팀장 자비스 단독 v6.9 · AI 주제 방 행 라우팅·파일 카드 v7.0 · 설정에 현재 버전 표시 v7.1 · 서버 room·question_id 우선 라우팅·깨진 파일명 표시 v7.2 · Supabase Realtime 웹소켓 실시간 연결 + 폴링 안전망 v7.3)
  *  - 방 3종: 📋 결과물(id results, 기본 시작 방) / 💬 AI 회의실(id shared) / ＋ 새 단톡방(주제 방)
  *    · 결과물 : 병찬 님이 결과물 방에서 보낸 지시(+그 직접 답) · 서버 공용 기록에서 결과 태그/완료 보고를
  *      만족하는 최종 결과만 · 회의실에서 '결과물로 보내기'로 이 브라우저에 찍어 둔 핀(pin)
@@ -16,7 +16,7 @@
  * ============================================================ */
 
 var LS_KEY = 'ai-war-room:v1';
-var APP_VERSION = '7.2.0';
+var APP_VERSION = '7.3.0';
 var API_BASE = 'https://ai-war-room-api.vercel.app';
 
 var ORDER1 = ['jarvis', 'gemini', 'friday', 'pickle'];
@@ -702,6 +702,16 @@ function mergeServerMessages(rows, room) {
 }
 var sharedFetchBusy = false;
 var sharedLastSeq = 0;
+/* v7.3: 공용 기록 폴링 주기 — 웹소켓이 붙어 있으면 30초 안전망, 끊기면 기존처럼 10초. */
+var sharedPollTimer = null;
+function sharedPollDelay() { return REALTIME.state === 'connected' ? 30000 : 10000; }
+function scheduleSharedPoll() {
+  if (sharedPollTimer) clearTimeout(sharedPollTimer);
+  sharedPollTimer = setTimeout(function () {
+    sharedPollTimer = null;
+    fetchSharedMessages(false).then(scheduleSharedPoll, scheduleSharedPoll);
+  }, sharedPollDelay());
+}
 function fetchSharedMessages(initial) {
   if (sharedFetchBusy) return Promise.resolve(false);
   sharedFetchBusy = true;
@@ -786,6 +796,238 @@ function pollPendingAnswers() {
   }).catch(function () { /* 다음 주기에 다시 확인 */ });
 }
 setInterval(pollPendingAnswers, 15000);
+
+/* ============================================================
+ * 5-2. 실시간 웹소켓 (Supabase Realtime Broadcast) — v7.3
+ *  - 백엔드 /api/realtime-config 로 공개 설정(url · anon 공개 키 · 채널)을 받아
+ *    Supabase Realtime 웹소켓(Phoenix 프로토콜)에 붙는다. 비밀값(service_role·room_token)은 쓰지 않는다.
+ *  - 서버가 공용 기록을 저장한 직후 공개 채널(ai-room-live)로 보내는 신호(new_message / answer_ready)만
+ *    받는다. 본문은 싣지 않고, 신호를 받으면 즉시 GET /api/messages?after=... 를 다시 읽어 병합한다
+ *    (누가 위조 신호를 보내도 실제 기록만 보이므로 안전).
+ *  - 연결이 끊기거나 실패하면 기존 폴링(공용 기록 10초 · 답 확인 15초)이 자동 안전망으로 계속 돈다.
+ * ============================================================ */
+var REALTIME = {
+  config: null,        /* /api/realtime-config 응답 */
+  ws: null,
+  state: 'off',        /* 'off' | 'connecting' | 'connected' | 'fallback' */
+  joined: false,
+  lastError: null,
+  lastMessageAt: 0,
+  lastConnectedAt: 0,
+  connectedCount: 0,
+  retry: 0,
+  retryTimer: null,
+  heartbeatTimer: null,
+  joinTimer: null,
+  syncTimer: null,
+  refSeq: 0,
+  stats: { events: 0, byEvent: {}, fetches: 0, reconnects: 0 }
+};
+var REALTIME_MAX_BACKOFF = 30000;
+var REALTIME_JOIN_TIMEOUT = 8000;
+var REALTIME_HEARTBEAT_MS = 25000;
+var REALTIME_STALE_MS = 50000;
+
+function realtimeLabel() {
+  return REALTIME.state === 'connected' ? '웹소켓 연결됨' : '폴링 안전망';
+}
+function realtimeStatusText() { return '실시간 연결: ' + realtimeLabel(); }
+function renderRealtimeStatus() {
+  var el = document.getElementById('settingsRealtime');
+  if (!el) return;
+  el.textContent = realtimeStatusText();
+  el.setAttribute('data-state', REALTIME.state === 'connected' ? 'connected' : 'fallback');
+  el.setAttribute('title', REALTIME.state === 'connected'
+    ? ('Supabase Realtime 채널 ' + ((REALTIME.config && REALTIME.config.channel) || 'ai-room-live') + ' 연결됨 · 신호 ' + REALTIME.stats.events + '건 수신')
+    : ('웹소켓 연결 대기 중 — 기존 폴링이 자동 안전망으로 동작합니다' + (REALTIME.lastError ? ' (' + REALTIME.lastError + ')' : '')));
+}
+function setRealtimeState(next) {
+  var prev = REALTIME.state;
+  REALTIME.state = next;
+  if (prev !== next) {
+    renderRealtimeStatus();
+    if (sharedPollTimer) scheduleSharedPoll(); /* 연결 여부에 따라 폴링 주기(10초↔30초) 조정 */
+  }
+}
+function loadRealtimeConfig() {
+  return fetch(API_BASE + '/api/realtime-config').then(function (res) {
+    if (!res.ok) throw new Error('실시간 설정 HTTP ' + res.status);
+    return res.json();
+  }).then(function (cfg) {
+    if (!cfg || !cfg.enabled || !cfg.wsUrl || !cfg.anonKey || !cfg.channel) throw new Error('실시간 설정 없음');
+    REALTIME.config = cfg;
+    return cfg;
+  });
+}
+function clearRealtimeTimers() {
+  if (REALTIME.heartbeatTimer) { clearInterval(REALTIME.heartbeatTimer); REALTIME.heartbeatTimer = null; }
+  if (REALTIME.joinTimer) { clearTimeout(REALTIME.joinTimer); REALTIME.joinTimer = null; }
+}
+function realtimeWsUrl(cfg) {
+  var base = cfg.wsUrl || (String(cfg.url || '').replace(/^http/, 'ws') + '/realtime/v1/websocket');
+  return base + (base.indexOf('?') === -1 ? '?' : '&') + 'apikey=' + encodeURIComponent(cfg.anonKey) + '&vsn=1.0.0';
+}
+function scheduleRealtimeSync() {
+  if (REALTIME.syncTimer) return;
+  REALTIME.syncTimer = setTimeout(function () {
+    REALTIME.syncTimer = null;
+    REALTIME.stats.fetches++;
+    fetchSharedMessages(false);
+    pollPendingAnswers();
+  }, 120);
+}
+function handleRealtimeFrame(data) {
+  if (!data || typeof data !== 'object') return;
+  var ev = data.event;
+  if (ev === 'phx_reply' && data.topic && String(data.topic).indexOf('realtime:') === 0) {
+    var status = data.payload && data.payload.status;
+    if (status === 'ok') {
+      if (!REALTIME.joined) {
+        REALTIME.joined = true;
+        REALTIME.retry = 0;
+        REALTIME.lastError = null;
+        REALTIME.lastConnectedAt = Date.now();
+        REALTIME.connectedCount++;
+        if (REALTIME.joinTimer) { clearTimeout(REALTIME.joinTimer); REALTIME.joinTimer = null; }
+        setRealtimeState('connected');
+        scheduleRealtimeSync(); /* 연결 사이 놓친 메시지·답을 바로 따라잡는다 */
+      }
+    } else {
+      REALTIME.lastError = (data.payload && data.payload.response && data.payload.response.reason) || '채널 입장 거부';
+      try { if (REALTIME.ws) REALTIME.ws.close(); } catch (e) {}
+    }
+    return;
+  }
+  if (ev === 'broadcast') {
+    var p = data.payload || {};
+    var name = p.event || 'unknown';
+    REALTIME.lastMessageAt = Date.now();
+    REALTIME.stats.events++;
+    REALTIME.stats.byEvent[name] = (REALTIME.stats.byEvent[name] || 0) + 1;
+    /* new_message · answer_ready 모두 공용 기록 재조회 + pending 답 확인으로 처리한다. */
+    scheduleRealtimeSync();
+    return;
+  }
+  if (ev === 'system' && data.payload && data.payload.status === 'error') {
+    REALTIME.lastError = String(data.payload.message || 'realtime system error').slice(0, 160);
+    renderRealtimeStatus();
+    return;
+  }
+  if (ev === 'phx_error' || ev === 'phx_close') {
+    try { if (REALTIME.ws) REALTIME.ws.close(); } catch (e) {}
+  }
+}
+function scheduleRealtimeRetry() {
+  if (REALTIME.retryTimer) return;
+  var delay = Math.min(REALTIME_MAX_BACKOFF, 1000 * Math.pow(2, Math.min(REALTIME.retry, 5)));
+  REALTIME.retry++;
+  REALTIME.retryTimer = setTimeout(function () {
+    REALTIME.retryTimer = null;
+    connectRealtime();
+  }, delay);
+}
+function disconnectRealtime() {
+  if (REALTIME.retryTimer) { clearTimeout(REALTIME.retryTimer); REALTIME.retryTimer = null; }
+  clearRealtimeTimers();
+  REALTIME.joined = false;
+  var ws = REALTIME.ws;
+  REALTIME.ws = null;
+  if (ws) { try { ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null; ws.close(); } catch (e) {} }
+  setRealtimeState('off');
+}
+function connectRealtime() {
+  if (typeof WebSocket === 'undefined') { REALTIME.lastError = 'WebSocket 미지원'; setRealtimeState('fallback'); return; }
+  if (REALTIME.ws && (REALTIME.ws.readyState === 0 || REALTIME.ws.readyState === 1)) return;
+  if (!REALTIME.config) {
+    setRealtimeState('connecting');
+    loadRealtimeConfig().then(function () { connectRealtime(); }).catch(function (e) {
+      REALTIME.lastError = String((e && e.message) || e).slice(0, 160);
+      setRealtimeState('fallback');
+      scheduleRealtimeRetry();
+    });
+    return;
+  }
+  var cfg = REALTIME.config;
+  setRealtimeState('connecting');
+  var ws;
+  try { ws = new WebSocket(realtimeWsUrl(cfg)); } catch (e) {
+    REALTIME.lastError = String((e && e.message) || e).slice(0, 160);
+    setRealtimeState('fallback');
+    scheduleRealtimeRetry();
+    return;
+  }
+  REALTIME.ws = ws;
+  REALTIME.joined = false;
+  var joinRef = String(++REALTIME.refSeq);
+  REALTIME.joinTimer = setTimeout(function () {
+    REALTIME.joinTimer = null;
+    if (!REALTIME.joined) {
+      REALTIME.lastError = '채널 입장 시간 초과';
+      try { ws.close(); } catch (e) {}
+    }
+  }, REALTIME_JOIN_TIMEOUT);
+  ws.onopen = function () {
+    if (REALTIME.ws !== ws) return;
+    try {
+      ws.send(JSON.stringify({
+        topic: 'realtime:' + cfg.channel, event: 'phx_join',
+        payload: { config: { broadcast: { ack: true, self: false }, presence: { key: '' }, private: false } },
+        ref: joinRef, join_ref: joinRef
+      }));
+    } catch (e) {}
+    REALTIME.heartbeatTimer = setInterval(function () {
+      if (REALTIME.ws !== ws || ws.readyState !== 1) return;
+      if (REALTIME.lastMessageAt && Date.now() - REALTIME.lastMessageAt > REALTIME_STALE_MS) {
+        REALTIME.lastError = 'heartbeat 시간 초과'; /* 죽은 소켓 → 닫고 재연결 */
+        try { ws.close(); } catch (e) {}
+        return;
+      }
+      try { ws.send(JSON.stringify({ topic: 'phoenix', event: 'heartbeat', payload: {}, ref: String(++REALTIME.refSeq) })); } catch (e) {}
+    }, REALTIME_HEARTBEAT_MS);
+  };
+  ws.onmessage = function (evt) {
+    if (REALTIME.ws !== ws) return;
+    REALTIME.lastMessageAt = Date.now();
+    var data = null;
+    try { data = JSON.parse(evt.data); } catch (e) { return; }
+    handleRealtimeFrame(data);
+  };
+  ws.onerror = function () {
+    if (REALTIME.ws !== ws) return;
+    REALTIME.lastError = '웹소켓 오류';
+  };
+  ws.onclose = function () {
+    if (REALTIME.ws !== ws) return;
+    clearRealtimeTimers();
+    REALTIME.ws = null;
+    var wasJoined = REALTIME.joined;
+    REALTIME.joined = false;
+    if (wasJoined) REALTIME.stats.reconnects++;
+    setRealtimeState('fallback');
+    /* 끊긴 사이 놓친 메시지가 있을 수 있어 한 번 재조회하고, 지수 백오프로 재연결한다. */
+    scheduleRealtimeSync();
+    scheduleRealtimeRetry();
+  };
+}
+function initRealtime() {
+  renderRealtimeStatus();
+  connectRealtime();
+  window.addEventListener('online', function () {
+    if (REALTIME.state === 'connected') return;
+    if (REALTIME.retryTimer) { clearTimeout(REALTIME.retryTimer); REALTIME.retryTimer = null; }
+    REALTIME.retry = 0;
+    connectRealtime();
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState !== 'visible' || REALTIME.state === 'connected') return;
+    if (!REALTIME.ws || REALTIME.ws.readyState > 1) {
+      if (REALTIME.retryTimer) { clearTimeout(REALTIME.retryTimer); REALTIME.retryTimer = null; }
+      REALTIME.retry = 0;
+      connectRealtime();
+    }
+  });
+}
+
 function roomHistory(room) {
   return (room.messages || []).filter(function (m) {
     return (m.type === 'user' || m.type === 'speech') && m.text && !m.pendingQuestionId && m.source !== 'offline';
@@ -4062,6 +4304,7 @@ function renderSettings() {
   renderMemberEditor();
   var ver = $('#settingsVersion');
   if (ver) ver.textContent = '현재 버전 v' + APP_VERSION;
+  renderRealtimeStatus();
 }
 
 function refreshMemberUI(id) {
@@ -4471,7 +4714,8 @@ function init() {
   fetchBackendStatus();
   fetchSharedMessages(true);
   pollPendingAnswers();
-  setInterval(function () { fetchSharedMessages(false); }, 10000);
+  scheduleSharedPoll(); /* v7.3: 웹소켓 연결 시 30초 안전망, 끊기면 10초 폴링 */
+  initRealtime();
   setInterval(function () { fetchBackendStatus(); }, 60000);
   setInterval(function () { refreshPresenceUI(false); }, 20000);
   registerSW();
@@ -4551,6 +4795,12 @@ function init() {
     mergeServerMessages: mergeServerMessages,
     fetchSharedMessages: fetchSharedMessages,
     postSharedMessage: postSharedMessage,
+    realtime: REALTIME,
+    realtimeLabel: realtimeLabel,
+    renderRealtimeStatus: renderRealtimeStatus,
+    connectRealtime: connectRealtime,
+    disconnectRealtime: disconnectRealtime,
+    scheduleSharedPoll: scheduleSharedPoll,
     stopRunning: stopRunning,
     insertMentionById: insertMentionById,
     selectMentionById: selectMentionById,
