@@ -12,11 +12,13 @@
  *  - 데스크톱은 채팅 목록 + 대화 창 두 창, 모바일은 목록 ↔ 대화방 슬라이드(‹ 뒤로).
  *  - 말풍선은 같은 보낸 사람·같은 분이면 묶어 꼬리·시각을 첫/마지막에만 표시합니다.
  *  - 접속 표시는 실제 응답 중이거나 최근 10분 안에 응답/활동이 확인된 멤버에게만 켜집니다.
+ *  - v7.4.0: 모바일 전면 개선 — visualViewport 키보드 잠금 · 16px 입력 · 터치 타깃 · 바텀시트 ·
+ *    브라우저 뒤로가기(History API)로 모달/드로어/대화방이 사이트를 벗어나지 않고 한 층씩 닫힘.
  *  - API 키·토큰은 화면 코드와 브라우저 저장소에 두지 않습니다.
  * ============================================================ */
 
 var LS_KEY = 'ai-war-room:v1';
-var APP_VERSION = '7.3.1';
+var APP_VERSION = '7.4.0';
 var API_BASE = 'https://ai-war-room-api.vercel.app';
 
 var ORDER1 = ['jarvis', 'gemini', 'friday', 'pickle'];
@@ -1793,13 +1795,15 @@ function askConfirm(title, text, okLabel) {
       modalScrimEl.classList.add('show');
       $('#confirmCancel').focus();
     });
+    navPushLayer('modal:confirm');
   });
 }
-function closeConfirm(ok) {
+function closeConfirm(ok, fromHistory) {
   var r = confirmResolve;
   confirmResolve = null;
-  modalScrimEl.classList.remove('show');
-  setTimeout(function () { modalScrimEl.hidden = true; }, 160);
+  if (modalScrimEl) modalScrimEl.classList.remove('show');
+  setTimeout(function () { if (modalScrimEl) modalScrimEl.hidden = true; }, 160);
+  if (!fromHistory && r !== null) navRequestBack('modal:confirm');
   if (r) r(!!ok);
 }
 
@@ -1808,7 +1812,7 @@ function closeConfirm(ok) {
  * ============================================================ */
 
 function isMobileView() {
-  try { return window.matchMedia('(max-width: 760px)').matches; } catch (e) { return window.innerWidth <= 760; }
+  try { return window.matchMedia('(max-width: 768px)').matches; } catch (e) { return window.innerWidth <= 768; }
 }
 
 function renderAll() {
@@ -2234,15 +2238,18 @@ function applySearchHighlights(jump) {
   else { if (marks[searchState.index]) marks[searchState.index].classList.add('cur'); updateSearchCount(); }
 }
 function openSearch() {
+  if (searchState.open) return;
   searchState.open = true;
   if (searchBarEl) searchBarEl.hidden = false;
   if (searchBtnEl) searchBtnEl.classList.add('on');
   renderStream();
   applySearchHighlights(false);
   if (searchInputEl) { searchInputEl.focus(); searchInputEl.select(); }
+  navPushLayer('overlay:search');
 }
-function closeSearch() {
+function closeSearch(fromHistory) {
   if (!searchState.open && !searchState.query) return;
+  if (!fromHistory && navRequestBack('overlay:search')) return;
   searchState.open = false; searchState.query = ''; searchState.index = 0; searchState.matches = [];
   if (searchBarEl) searchBarEl.hidden = true;
   if (searchInputEl) searchInputEl.value = '';
@@ -3123,10 +3130,12 @@ function openRoomModal(mode, roomId) {
     newRoomScrimEl.classList.add('show');
     setTimeout(function () { try { input.focus(); } catch (e) {} }, 60);
   });
+  navPushLayer('modal:newroom');
 }
 
-function closeRoomModal() {
+function closeRoomModal(fromHistory) {
   if (!newRoomScrimEl) return;
+  if (!fromHistory && navRequestBack('modal:newroom')) return;
   newRoomScrimEl.classList.remove('show');
   setTimeout(function () { newRoomScrimEl.hidden = true; }, 160);
 }
@@ -3149,11 +3158,18 @@ function submitRoomModal() {
     closeRoomModal();
     return;
   }
+  /* v7.4.0: 모바일에서 새 방을 만들면 '새 채팅방' 모달 기록을 그대로 '대화방' 기록으로 바꿔 끼운다
+     (뒤로가기 한 번이면 목록 — 모달 항목이 유령 기록으로 남지 않는다). 데스크톱은 모달 기록만 되돌린다. */
+  if (isMobileView() && navTopLayer() === 'modal:newroom') {
+    closeRoomModal(true);
+    openTopicRoom(val, 'replace');
+    return;
+  }
   closeRoomModal();
   openTopicRoom(val);
 }
 
-function openTopicRoom(title) {
+function openTopicRoom(title, navMode) {
   if (rt.running) { toast('답을 준비하고 있어요. 끝난 뒤에 새 방을 만들 수 있어요.'); return null; }
   if (searchState.open) closeSearch();
   var room = makeTopicRoom(title);
@@ -3161,7 +3177,10 @@ function openTopicRoom(title) {
   state.lastReadAt[room.id] = Date.now();
   ui.meetingMode = false;
   saveState();
-  if (isMobileView()) document.body.classList.add('room-open');
+  if (isMobileView()) {
+    document.body.classList.add('room-open');
+    if (navMode === 'replace') navReplaceTopLayer('room'); else navPushLayer('room');
+  }
   renderAll(); refreshPresenceUI(true);
   composerInput.focus();
   toast('‘' + room.title + '’ 채팅방을 만들었어요.');
@@ -3187,7 +3206,7 @@ function switchRoom(id) {
   if (!state.lastReadAt) state.lastReadAt = {};
   state.lastReadAt[id] = Date.now();
   saveState();
-  if (isMobileView()) document.body.classList.add('room-open');
+  if (isMobileView()) { document.body.classList.add('room-open'); navPushLayer('room'); }
   renderAll(); refreshPresenceUI(true);
 }
 
@@ -3280,7 +3299,7 @@ function viewInShared(seq) {
   state.lastReadAt[SHARED_ROOM_ID] = Date.now();
   ui.meetingMode = false;
   saveState();
-  if (isMobileView()) document.body.classList.add('room-open');
+  if (isMobileView()) { document.body.classList.add('room-open'); navPushLayer('room'); }
   renderAll(); refreshPresenceUI(true);
   setTimeout(function () {
     var el = streamInnerEl.querySelector('[data-seq="' + seq + '"]');
@@ -3662,13 +3681,17 @@ function resultsTxtAll(items) {
 
 function openDrawer() {
   if (!drawerSheetEl) return;
+  if (drawerSheetEl.classList.contains('open')) return;
   renderDrawer();
   drawerSheetEl.classList.add('open');
   drawerSheetEl.setAttribute('aria-hidden', 'false');
   drawerScrimEl.classList.add('show');
+  navPushLayer('overlay:drawer');
 }
-function closeDrawer() {
+function closeDrawer(fromHistory) {
   if (!drawerSheetEl) return;
+  if (!drawerSheetEl.classList.contains('open')) return;
+  if (!fromHistory && navRequestBack('overlay:drawer')) return;
   drawerSheetEl.classList.remove('open');
   drawerSheetEl.setAttribute('aria-hidden', 'true');
   drawerScrimEl.classList.remove('show');
@@ -4266,12 +4289,16 @@ async function flushStagedSend(text, opts) {
  * ============================================================ */
 
 function openSettings() {
+  if (settingsDrawerEl.classList.contains('open')) return;
   renderSettings();
   settingsDrawerEl.classList.add('open');
   settingsDrawerEl.setAttribute('aria-hidden', 'false');
   settingsScrimEl.classList.add('show');
+  navPushLayer('overlay:settings');
 }
-function closeSettings() {
+function closeSettings(fromHistory) {
+  if (!settingsDrawerEl.classList.contains('open')) return;
+  if (!fromHistory && navRequestBack('overlay:settings')) return;
   settingsDrawerEl.classList.remove('open');
   settingsDrawerEl.setAttribute('aria-hidden', 'true');
   settingsScrimEl.classList.remove('show');
@@ -4318,23 +4345,26 @@ function refreshMemberUI(id) {
  * ============================================================ */
 
 function bindEvents() {
+  /* iOS Safari 는 touchstart 리스너가 있어야 :active(누르는 순간 피드백)를 보여 준다 */
+  document.addEventListener('touchstart', function () {}, { passive: true });
+
   /* 설정 드로어 (사이드바 · 대화 헤더의 ⚙ 둘 다) */
   var gearBtns = document.querySelectorAll('[data-open-settings]');
-  for (var gi = 0; gi < gearBtns.length; gi++) gearBtns[gi].addEventListener('click', openSettings);
-  $('#settingsClose').addEventListener('click', closeSettings);
-  settingsScrimEl.addEventListener('click', closeSettings);
+  for (var gi = 0; gi < gearBtns.length; gi++) gearBtns[gi].addEventListener('click', function () { openSettings(); });
+  $('#settingsClose').addEventListener('click', function () { closeSettings(); });
+  settingsScrimEl.addEventListener('click', function () { closeSettings(); });
 
-  /* 모바일 뒤로(‹) — 대화방 → 채팅 목록 */
-  if (backBtnEl) backBtnEl.addEventListener('click', function () { document.body.classList.remove('room-open'); });
+  /* 모바일 뒤로(‹) — 대화방 → 채팅 목록 (v7.4.0: history.back() 으로 브라우저 뒤로가기와 같은 길) */
+  if (backBtnEl) backBtnEl.addEventListener('click', leaveRoomMobile);
 
   /* 헤더 🧹 — 현재 방 비우기 */
   if (headerClearBtnEl) headerClearBtnEl.addEventListener('click', resetRoom);
 
   /* 자료함 드로어 (☰) — 링크 · 파일 · 결과물 · 메모 */
-  if (drawerBtnEl) drawerBtnEl.addEventListener('click', openDrawer);
+  if (drawerBtnEl) drawerBtnEl.addEventListener('click', function () { openDrawer(); });
   var drawerCloseBtn = $('#drawerClose');
-  if (drawerCloseBtn) drawerCloseBtn.addEventListener('click', closeDrawer);
-  if (drawerScrimEl) drawerScrimEl.addEventListener('click', closeDrawer);
+  if (drawerCloseBtn) drawerCloseBtn.addEventListener('click', function () { closeDrawer(); });
+  if (drawerScrimEl) drawerScrimEl.addEventListener('click', function () { closeDrawer(); });
   if (drawerSheetEl) {
     drawerSheetEl.addEventListener('click', function (e) {
       var tabBtn = e.target.closest ? e.target.closest('[data-dtab]') : null;
@@ -4456,7 +4486,7 @@ function bindEvents() {
   /* 새 채팅방 모달 */
   if (newRoomScrimEl) {
     $('#newRoomOk').addEventListener('click', submitRoomModal);
-    $('#newRoomCancel').addEventListener('click', closeRoomModal);
+    $('#newRoomCancel').addEventListener('click', function () { closeRoomModal(); });
     newRoomScrimEl.addEventListener('click', function (e) { if (e.target === newRoomScrimEl) closeRoomModal(); });
     $('#newRoomInput').addEventListener('keydown', function (e) {
       if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
@@ -4568,7 +4598,7 @@ function bindEvents() {
   var searchPrevBtn = $('#searchPrev'), searchNextBtn = $('#searchNext'), searchCloseBtn = $('#searchClose');
   if (searchPrevBtn) searchPrevBtn.addEventListener('click', function () { stepSearch(-1); });
   if (searchNextBtn) searchNextBtn.addEventListener('click', function () { stepSearch(1); });
-  if (searchCloseBtn) searchCloseBtn.addEventListener('click', closeSearch);
+  if (searchCloseBtn) searchCloseBtn.addEventListener('click', function () { closeSearch(); });
   if (searchInputEl) {
     searchInputEl.addEventListener('input', onSearchInput);
     searchInputEl.addEventListener('keydown', function (e) {
@@ -4675,11 +4705,11 @@ function bindEvents() {
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') {
       if (newRoomScrimEl && !newRoomScrimEl.hidden) { closeRoomModal(); return; }
-      if (!modalScrimEl.hidden) { closeConfirm(false); return; }
+      if (confirmIsOpen()) { closeConfirm(false); return; }
       if (drawerSheetEl && drawerSheetEl.classList.contains('open')) { closeDrawer(); return; }
       if (settingsDrawerEl.classList.contains('open')) { closeSettings(); return; }
       if (replyTarget) { clearReply(); return; }
-      if (isMobileView() && document.body.classList.contains('room-open')) { document.body.classList.remove('room-open'); return; }
+      if (isMobileView() && document.body.classList.contains('room-open')) { leaveRoomMobile(); return; }
     }
   });
 }
@@ -4698,8 +4728,219 @@ function registerSW() {
   });
 }
 
+/* v7.4.0: 모바일 글래스 헤더 뒤로 말풍선이 지나갈 수 있게, 헤더 실측 높이를 --hdr-h 에 넣는다
+ *  (safe-area-inset-top·360px 좁은 화면의 헤더 높이 변화까지 ResizeObserver 로 따라간다). */
+function initHeaderVar() {
+  var hd = document.querySelector('.app-header');
+  var rootEl = document.documentElement;
+  if (!hd) return;
+  function sync() {
+    var h = Math.round(hd.getBoundingClientRect().height);
+    if (h > 0) rootEl.style.setProperty('--hdr-h', h + 'px');
+  }
+  sync();
+  if (window.ResizeObserver) {
+    try { new ResizeObserver(sync).observe(hd); } catch (e) {}
+  }
+  window.addEventListener('resize', function () { setTimeout(sync, 80); });
+  window.addEventListener('orientationchange', function () { setTimeout(sync, 320); });
+}
+
+/* ============================================================
+ * 8-a. 뒤로가기 · 브라우저 Back 내비게이션 (v7.4.0)
+ *  - history.state.layers 로 '지금 열려 있는 화면 층'을 기록한다.
+ *      예) ['room'] → ['room', 'overlay:settings'] → ['room', 'overlay:settings', 'modal:confirm']
+ *  - 브라우저 Back(popstate): 맨 위 층부터 하나씩 닫는다.
+ *      모달/드로어/검색 닫기 → 모바일 대화방이면 채팅 목록 → 그 다음에야 사이트를 떠난다.
+ *  - 화면의 ✕ · ← 버튼도 history.back() 으로 같은 길을 걷는다(유령 히스토리 항목 없음).
+ *  - 모바일 첫 화면은 항상 채팅 목록(list). 방에 들어가면 ['room'] 이 쌓여
+ *    ← 버튼이든 브라우저 Back 이든 항상 목록으로 돌아온다.
+ * ============================================================ */
+var navGuard = { applyingFromPop: false, backing: false, seq: 0 };
+
+function navStateObj() {
+  var st = null;
+  try { st = history.state; } catch (e) { st = null; }
+  return (st && typeof st === 'object' && Array.isArray(st.layers)) ? st : null;
+}
+function navCurrentLayers() {
+  var st = navStateObj();
+  return st ? st.layers.slice() : [];
+}
+function navTopLayer() {
+  var l = navCurrentLayers();
+  return l.length ? l[l.length - 1] : '';
+}
+function navWriteState(layers, view) {
+  try {
+    history.replaceState({
+      aiw: ++navGuard.seq,
+      view: view || (layers.indexOf('room') !== -1 ? 'room' : 'list'),
+      layer: layers.length ? layers[layers.length - 1] : '',
+      layers: layers
+    }, '', location.href);
+  } catch (e) {}
+}
+function navInit() {
+  /* 새로고침으로 들어오면 화면은 기본(목록) 상태 — 기록도 기본 상태(list)로 맞춘다.
+     무엇을 누르든 Back 은 '목록' → (그 다음에야) 사이트 이탈 순서가 된다. */
+  navWriteState([], 'list');
+}
+function navPushLayer(layer) {
+  if (navGuard.applyingFromPop) return;
+  var layers = navCurrentLayers();
+  if (layers.indexOf(layer) !== -1) return;
+  layers.push(layer);
+  try {
+    history.pushState({
+      aiw: ++navGuard.seq,
+      view: layer === 'room' ? 'room' : 'overlay',
+      layer: layer,
+      layers: layers
+    }, '', location.href);
+  } catch (e) {}
+}
+function navReplaceTopLayer(layer) {
+  if (navGuard.applyingFromPop) return;
+  var layers = navCurrentLayers();
+  if (!layers.length) { navPushLayer(layer); return; }
+  layers[layers.length - 1] = layer;
+  navWriteState(layers, layer === 'room' ? 'room' : 'list');
+}
+/* 화면의 ✕/← 버튼이 층을 닫을 때: 그 층이 기록에 있으면 history.back() 으로 깔끔히 지운다.
+   true 를 돌려주면 "popstate 가 실제 닫기를 맡는다"는 뜻 — 호출자는 UI 를 그 자리에서 닫지 않고 기다린다. */
+function navRequestBack(layer) {
+  if (navGuard.applyingFromPop) return false;
+  if (navGuard.backing) return true;
+  var layers = navCurrentLayers();
+  if (layers.indexOf(layer) === -1) return false;
+  if (layers[layers.length - 1] === layer) {
+    navGuard.backing = true;
+    try { history.back(); } catch (e) { navGuard.backing = false; return false; }
+    setTimeout(function () { navGuard.backing = false; }, 600);
+    return true;
+  }
+  /* 맨 위가 아닐 때(드묾)는 현재 항목에서 이 층만 빼고 다시 쓴다 */
+  var next = layers.filter(function (l) { return l !== layer; });
+  navWriteState(next);
+  return false;
+}
+function confirmIsOpen() { return confirmResolve !== null; }
+
+function navApplyFromHistory() {
+  var layers = navCurrentLayers();
+  function has(l) { return layers.indexOf(l) !== -1; }
+  /* 모달 → 드로어 → 검색 순으로 닫는다 (바깥 층이 남아 있으면 그대로 둔다) */
+  if (confirmIsOpen() && !has('modal:confirm')) closeConfirm(false, true);
+  if (newRoomScrimEl && !newRoomScrimEl.hidden && !has('modal:newroom')) closeRoomModal(true);
+  if (searchState.open && !has('overlay:search')) closeSearch(true);
+  if (drawerSheetEl && drawerSheetEl.classList.contains('open') && !has('overlay:drawer')) closeDrawer(true);
+  if (settingsDrawerEl && settingsDrawerEl.classList.contains('open') && !has('overlay:settings')) closeSettings(true);
+  /* 모바일 대화방 ↔ 목록 (Back 뿐 아니라 Forward 로 기록에 다시 들어온 경우도 맞춘다) */
+  if (isMobileView()) {
+    var roomOpen = document.body.classList.contains('room-open');
+    if (has('room') && !roomOpen) document.body.classList.add('room-open');
+    else if (!has('room') && roomOpen) document.body.classList.remove('room-open');
+  }
+}
+function onPopState() {
+  navGuard.backing = false;
+  navGuard.applyingFromPop = true;
+  try { navApplyFromHistory(); } finally { navGuard.applyingFromPop = false; }
+}
+/* 모바일 헤더 ‹ 버튼 · Esc: 대화방 → 채팅 목록 */
+function leaveRoomMobile() {
+  if (!document.body.classList.contains('room-open')) return;
+  if (!navGuard.applyingFromPop && navRequestBack('room')) return;
+  document.body.classList.remove('room-open');
+}
+
+/* ============================================================
+ * 8-b. 모바일 가상 키보드 대응 (v7.4.0)
+ *  - Android Chrome(interactive-widget=resizes-content / 기본 resizes-visual 모두)과 iOS Safari
+ *  - visualViewport.height → --app-h, visualViewport.offsetTop → --vv-top 으로
+ *    html/body 앱 셸을 '지금 실제로 보이는 영역'에 정확히 맞춘다.
+ *    → 헤더는 항상 보이는 영역 맨 위, 컴포저는 키보드 바로 위 8px 여백과 함께 전부 보인다.
+ *  - 키보드가 열리거나 닫힐 때, 맨 아래를 보고 있었다면 최신 말풍선이 입력창 위로 오게 부드럽게 내린다.
+ * ============================================================ */
+var viewportState = { h: 0, top: 0, fullH: 0, kbOpen: false, lastW: 0 };
+
+function initViewport() {
+  var vv = window.visualViewport || null;
+  var rootEl = document.documentElement;
+  var vs = viewportState;
+  vs.lastW = window.innerWidth || 0;
+  vs.fullH = Math.max(window.innerHeight || 0, vv ? vv.height : 0);
+
+  function editableFocused() {
+    var a = document.activeElement;
+    if (!a || a === document.body) return false;
+    var tag = String(a.tagName || '').toLowerCase();
+    return tag === 'textarea' || tag === 'input' || a.isContentEditable === true;
+  }
+  function resetWindowScroll() {
+    try { if (window.scrollX !== 0 || window.scrollY !== 0) window.scrollTo(0, 0); } catch (e) {}
+  }
+
+  function layout() {
+    var w = window.innerWidth || 0;
+    var h = vv ? vv.height : window.innerHeight;
+    var top = vv ? vv.offsetTop : 0;
+    if (!h || !isFinite(h)) return;
+    if (vv && vv.scale && Math.abs(vv.scale - 1) > 0.02) return; /* 핀치 줌 중에는 건드리지 않는다 */
+    var rotated = Math.abs(w - vs.lastW) > 2;
+    if (rotated) { vs.lastW = w; vs.fullH = Math.max(window.innerHeight || 0, h); }
+    /* 키보드가 닫혀 있을 때의 기준 높이 */
+    if (!editableFocused()) { if (h > vs.fullH || rotated) vs.fullH = Math.max(h, window.innerHeight || 0); }
+    else if (h > vs.fullH) vs.fullH = h;
+
+    var kb = editableFocused() && (vs.fullH - h) > 100;
+    /* 레이아웃을 줄이기 전에 '맨 아래 근처'였는지 먼저 잰다 */
+    var near = streamEl ? isNearBottom() : true;
+    var wasKb = vs.kbOpen;
+    vs.h = h; vs.top = top; vs.kbOpen = kb;
+    rootEl.style.setProperty('--app-h', Math.round(h) + 'px');
+    rootEl.style.setProperty('--vv-top', Math.round(Math.max(0, top)) + 'px');
+    rootEl.classList.toggle('kb-open', kb);
+    resetWindowScroll();
+
+    if (kb !== wasKb && near) {
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+          scrollToBottom(true);
+          setTimeout(function () { if (isNearBottom()) scrollToBottom(false); }, 280);
+        });
+      });
+    }
+  }
+
+  var raf = 0;
+  function schedule() {
+    if (raf) return;
+    raf = requestAnimationFrame(function () { raf = 0; layout(); });
+  }
+  if (vv) {
+    vv.addEventListener('resize', schedule);
+    vv.addEventListener('scroll', schedule);
+  }
+  window.addEventListener('resize', schedule);
+  window.addEventListener('orientationchange', function () {
+    setTimeout(function () { vs.fullH = 0; vs.lastW = 0; layout(); }, 250);
+  });
+  document.addEventListener('focusin', function () { setTimeout(schedule, 60); setTimeout(schedule, 300); });
+  document.addEventListener('focusout', function () { setTimeout(schedule, 60); setTimeout(schedule, 300); });
+  layout();
+  /* iOS Safari 는 키보드 애니메이션이 끝난 뒤에 값이 확정된다 */
+  setTimeout(layout, 300);
+  setTimeout(layout, 800);
+}
+
 function init() {
   cacheEls();
+  navInit();
+  window.addEventListener('popstate', onPopState);
+  initViewport();
+  initHeaderVar();
   sharedRoom();
   resultsRoom();
   currentRoom();
@@ -4723,6 +4964,11 @@ function init() {
 
   window.__aiWarRoom = {
     version: APP_VERSION,
+    viewportState: viewportState,
+    navGuard: navGuard,
+    navLayers: navCurrentLayers,
+    navTopLayer: navTopLayer,
+    leaveRoomMobile: leaveRoomMobile,
     state: state,
     rt: rt,
     ui: ui,
