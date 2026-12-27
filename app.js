@@ -16,7 +16,7 @@
  * ============================================================ */
 
 var LS_KEY = 'ai-war-room:v1';
-var APP_VERSION = '7.3.0';
+var APP_VERSION = '7.3.1';
 var API_BASE = 'https://ai-war-room-api.vercel.app';
 
 var ORDER1 = ['jarvis', 'gemini', 'friday', 'pickle'];
@@ -844,10 +844,11 @@ function renderRealtimeStatus() {
 function setRealtimeState(next) {
   var prev = REALTIME.state;
   REALTIME.state = next;
-  if (prev !== next) {
-    renderRealtimeStatus();
-    if (sharedPollTimer) scheduleSharedPoll(); /* 연결 여부에 따라 폴링 주기(10초↔30초) 조정 */
-  }
+  if (prev === next) return;
+  renderRealtimeStatus();
+  /* 폴링 주기는 'connected' 경계를 드나들 때만 조정한다(10초↔30초).
+     connecting↔fallback 재시도가 폴링 타이머를 계속 미루지 않게 해서, 끊긴 동안에도 10초 폴링이 반드시 돈다. */
+  if (sharedPollTimer && (prev === 'connected' || next === 'connected')) scheduleSharedPoll();
 }
 function loadRealtimeConfig() {
   return fetch(API_BASE + '/api/realtime-config').then(function (res) {
