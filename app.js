@@ -704,6 +704,33 @@ function mergeServerMessages(rows, room) {
 }
 var sharedFetchBusy = false;
 var sharedLastSeq = 0;
+/* v7.4.1: 공용 기록 최근 150건·lastSeq를 localStorage에 캐시해 재방문 시 after=0 전체 재조회 방지 */
+var SHARED_CACHE_KEY = 'ai_war_room_shared_cache_v1';
+var SHARED_CACHE_LIMIT = 150;
+function loadSharedCache() {
+  try {
+    var raw = localStorage.getItem(SHARED_CACHE_KEY);
+    if (!raw) return null;
+    var parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    var seq = typeof parsed.lastSeq === 'number' && parsed.lastSeq > 0 ? parsed.lastSeq : 0;
+    var msgs = Array.isArray(parsed.messages) ? parsed.messages : [];
+    if (!seq || !msgs.length) return null;
+    return { lastSeq: seq, messages: msgs };
+  } catch (e) { return null; }
+}
+function saveSharedCache() {
+  try {
+    if (!sharedLastSeq || sharedLastSeq <= 0) return;
+    var room = sharedRoom();
+    var msgs = (room && Array.isArray(room.messages)) ? room.messages.slice(-SHARED_CACHE_LIMIT) : [];
+    localStorage.setItem(SHARED_CACHE_KEY, JSON.stringify({
+      lastSeq: sharedLastSeq,
+      messages: msgs,
+      savedAt: Date.now()
+    }));
+  } catch (e) { /* 저장 용량 초과 등은 조용히 무시 */ }
+}
 /* v7.3: 공용 기록 폴링 주기 — 웹소켓이 붙어 있으면 30초 안전망, 끊기면 기존처럼 10초. */
 var sharedPollTimer = null;
 function sharedPollDelay() { return REALTIME.state === 'connected' ? 30000 : 10000; }
@@ -717,15 +744,32 @@ function scheduleSharedPoll() {
 function fetchSharedMessages(initial) {
   if (sharedFetchBusy) return Promise.resolve(false);
   sharedFetchBusy = true;
-  var after = initial ? 0 : sharedLastSeq;
+  if (initial && sharedLastSeq <= 0) {
+    var cached = loadSharedCache();
+    if (cached) {
+      var sr = sharedRoom();
+      if (!sr.messages || !sr.messages.length) {
+        sr.messages = cached.messages.slice();
+        sr.messages.sort(compareRoomMessages);
+      }
+      sharedLastSeq = cached.lastSeq;
+      if (cached.lastSeq > lastSeq) lastSeq = cached.lastSeq;
+      rebuildResultsRoom();
+      renderStream({ incoming: false, forceBottom: true });
+      renderRooms(); renderHeader();
+    }
+  }
+  var after = (sharedLastSeq > 0 && sharedRoom().messages && sharedRoom().messages.length > 0) ? sharedLastSeq : 0;
   return fetch(API_BASE + '/api/messages?after=' + after).then(function (res) {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     return res.json();
   }).then(function (data) {
     var rows = (data && data.messages) || [];
+    var prevSeq = sharedLastSeq;
     rows.forEach(function (r) { if (r && typeof r.seq === 'number' && r.seq > sharedLastSeq) sharedLastSeq = r.seq; });
     var changed = mergeServerMessages(rows, sharedRoom());
     var resChanged = rebuildResultsRoom();
+    if (rows.length > 0 || sharedLastSeq > prevSeq) saveSharedCache();
     if (changed || resChanged) {
       saveState();
       renderStream({ incoming: !initial, forceBottom: !!initial });

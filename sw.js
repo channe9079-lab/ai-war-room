@@ -1,6 +1,6 @@
 /* AI 팀 단톡방 v7.4.0 서비스 워커 — 같은 출처의 정적 파일만 캐시합니다. 외부 API(Google Gemini 등)는 캐시하지 않습니다. */
-var CACHE_NAME = 'ai-team-talk-shell-v25';
-var SHELL = ['./', './index.html', './style.css?v=7.4.0', './app.js?v=7.4.0', './manifest.json', './favicon.svg?v=7.4.0', './icon-32.png?v=7.4.0', './icon-180.png?v=7.4.0', './icon-192.png?v=7.4.0', './icon-512.png?v=7.4.0'];
+var CACHE_NAME = 'ai-team-talk-shell-v26';
+var SHELL = ['./', './index.html', './style.css?v=7.4.0', './app.js?v=7.4.1', './manifest.json', './favicon.svg?v=7.4.0', './icon-32.png?v=7.4.0', './icon-180.png?v=7.4.0', './icon-192.png?v=7.4.0', './icon-512.png?v=7.4.0'];
 
 self.addEventListener('install', function (event) {
   event.waitUntil(
